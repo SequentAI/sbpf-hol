@@ -1,0 +1,5 @@
+.holbuild
+.holconfig.toml
+*Theory.sig
+*Theory.sml
+*Theory.dat

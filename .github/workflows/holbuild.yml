@@ -1,0 +1,43 @@
+name: holbuild
+
+on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-polyml
+
+      - uses: ./.github/actions/setup-holbuild
+        with:
+          holbuild-ref: v0.15.8
+
+      - name: Build and check HOL theories
+        run: |
+          holbuild buildhol
+          holbuild -j1 build sbpfHolTheory
+          holbuild check sbpfHolTheory sbpfIsaTheory sbpfIsaPropsTheory sbpfIsaCvTheory \
+            sbpfDiffTestTheory sbpfDiffCvTestTheory sbpfSyscallTestTheory
+
+      - name: Verify no failed-prefix checkpoints remain
+        run: |
+          if [ -d .holbuild/checkpoints ]; then
+            leftover="$(find .holbuild/checkpoints \( -path '*/.failed/*' -o -name '*_failed_prefix.save*' \) -print -quit)"
+            if [ -n "$leftover" ]; then
+              echo "Failed-prefix checkpoint remains: $leftover" >&2
+              exit 1
+            fi
+          fi

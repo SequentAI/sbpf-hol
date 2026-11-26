@@ -1,0 +1,14 @@
+[holbuild]
+minimum_version = "0.15.8"
+
+[project]
+name = "sbpf-hol"
+version = "0.0.1"
+
+[build]
+members = [".", "isa", "tests"]
+roots = ["sbpfHolScript.sml"]
+
+[dependencies.hol]
+git = "https://github.com/HOL-Theorem-Prover/HOL.git"
+rev = "b818ed18c69ae82e18faecb4bd8a8c8f31f9ce14"

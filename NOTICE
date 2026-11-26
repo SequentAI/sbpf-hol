@@ -1,0 +1,12 @@
+This project includes material adapted from solana-sbpf v0.24.0
+(https://github.com/anza-xyz/sbpf/tree/v0.24.0), under the Apache License,
+Version 2.0. See LICENSE-APACHE.
+
+The ISA is a HOL4 formalization of the interpreter. The test data adapts
+upstream execution tests to sBPF V0, and the test syscalls and error
+formatting are modeled in HOL4.
+
+Upstream copyright notices:
+Copyright 2015 Big Switch Networks, Inc
+Copyright 2016 6WIND S.A. <quentin.monnet@6wind.com>
+Copyright 2020 Solana Maintainers <maintainers@solana.com>
