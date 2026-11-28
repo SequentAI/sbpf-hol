@@ -16,8 +16,10 @@ Building `sbpfHolTheory` replays the recorded interpreter outcomes in
 and memory contents, including cases that invoke solana-sbpf's test
 syscalls. See [upstream test coverage](tests/UPSTREAM.md).
 
-With [holbuild](https://github.com/HOL-Theorem-Prover/holbuild) and Poly/ML
-installed. CI uses Poly/ML `v5.9.2-seq14`.
+Install [holbuild](https://github.com/HOL-Theorem-Prover/holbuild) and
+Poly/ML, then run the commands below. The
+[Poly/ML setup action](.github/actions/setup-polyml/action.yml) defines
+the `polyml-tag` used by CI.
 
 ```sh
 holbuild buildhol
