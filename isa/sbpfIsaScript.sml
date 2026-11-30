@@ -402,7 +402,7 @@ Datatype:
               | InputRegion | Allocated
 End
 
-(* sbpf `error.rs` `EbpfError`, the variants the V0 interpreter raises *)
+(* sbpf `error.rs` `EbpfError`, the variants the interpreter raises at the versions modelled *)
 Datatype:
   ebpf_error = ExceededMaxInstructions
              | ExecutionOverrun

@@ -79,9 +79,20 @@ Definition test_state_def:
                   gap := 0; grow := 0; direct := F |>] |>
 End
 
+(* `test_state` for `ver`: without stack gaps where the version has none,
+   and with r10 at the stack's end under `manual_stack_frame_bump`
+   (`vm.rs:382-386`) *)
+Definition test_state_at_def:
+  test_state_at ver vasa text input budget =
+    let st = test_state (vasa ∨ ¬stack_frame_gaps ver) text input budget in
+    if manual_stack_frame_bump ver then
+      write_reg 10 (n2w (stack_start + max_call_depth * stack_frame_size)) st
+    else st
+End
+
 Definition check_case_def:
-  check_case vasa feat (text, fns, input, budget, expected, count, regs, stack, heap, inp) ⇔
-    case exec V0 feat (test_prog text fns) (test_state vasa text input budget) of
+  check_case ver vasa feat (text, fns, input, budget, expected, count, regs, stack, heap, inp) ⇔
+    case exec ver feat (test_prog text fns) (test_state_at ver vasa text input budget) of
     | (st, r) =>
         r = expected ∧ st.due = count ∧
         (case regs of NONE => T | SOME rs => st.regs ++ [st.pc] = rs) ∧
@@ -94,9 +105,9 @@ End
 
 (* The positions of the cases that disagree *)
 Definition failures_def:
-  failures vasa feat n [] = [] ∧
-  failures vasa feat n (c::cs) =
-    (if check_case vasa feat c then [] else [n:num]) ++ failures vasa feat (n + 1) cs
+  failures ver vasa feat n [] = [] ∧
+  failures ver vasa feat n (c::cs) =
+    (if check_case ver vasa feat c then [] else [n:num]) ++ failures ver vasa feat (n + 1) cs
 End
 
 val () = cv_auto_trans failures_def;

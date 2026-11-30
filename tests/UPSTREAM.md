@@ -1,21 +1,28 @@
-# solana-sbpf's own tests at V0
+# solana-sbpf's own tests at V0 and V1
 
-These cases adapt solana-sbpf v0.24.0's `tests/execution.rs` to sBPF V0.
-They use upstream's assembly or bytes, input and instruction budget. The cases
-are named `up_<test>` or `up_<test>_<k>` for tests with multiple programs.
-Upstream usually assembles at V4. These cases assemble and run at V0 with
-Agave's interpreter configuration and a 32 KiB heap, and record the resulting
-interpreter outcome. The assembler emits upstream's `add64 r10, 0` as
-`or64 r0, 0` at V0. Adaptation (c) keeps the V0 program in a loop over
-versions. Adaptation (d) uses Agave's configuration.
+These cases adapt solana-sbpf v0.24.0's `tests/execution.rs` to sBPF V0 and
+V1. They use upstream's assembly or bytes, input and instruction budget. The
+cases are named `up_<test>` or `up_<test>_<k>` for tests with multiple
+programs. Upstream usually assembles at V4. These cases assemble and run at
+each of V0 and V1 with Agave's interpreter configuration and a 32 KiB heap,
+and record the resulting interpreter outcome, so each ported case appears
+once per version: in `sbpfDiffCases.sml` at V0 and `sbpfDiffCasesV1.sml` at
+V1. At V0 the assembler emits upstream's `add64 r10, imm` as `or64 r0, 0`; at
+V1 it is the instruction that moves the frame pointer. Adaptation (c) keeps
+the program of a loop over versions that runs at the version recorded.
+Adaptation (d) uses Agave's configuration.
 
-The 12 upstream tests that call syscalls are in `sbpfSyscallCases.sml`.
-`sbpfSyscallTest` runs them with the five reference test syscalls from
-solana-sbpf's `test_utils/src/syscalls.rs`. The recorder registers all five
-under Agave's configuration and initializes r2 to zero.
-`sbpfDiffCasesVasa.sml` records the same instruction programs with
-SIMD-0460 enabled. This repository contains the recorded outcomes and
-their HOL4 replay. Reproducing the observations requires a recorder.
+The 12 upstream tests that call syscalls are in `sbpfSyscallCases.sml` (V0)
+and `sbpfSyscallCasesV1.sml` (V1). `sbpfSyscallTest` runs them with the five
+reference test syscalls from solana-sbpf's `test_utils/src/syscalls.rs`. The
+recorder registers all five under Agave's configuration and initializes r2 to
+zero. `sbpfDiffCasesVasa.sml` and `sbpfDiffCasesV1Vasa.sml` record the same
+instruction programs with SIMD-0460 enabled. This repository contains the
+recorded outcomes and their HOL4 replay. Reproducing the observations
+requires a recorder.
+
+Verifier rejections below are V0's; V1 accepts the same 91 opcodes
+(`sbpfVersionTest`).
 
 | upstream test | status | cases | adaptation or reason |
 |---|---|---|---|
@@ -45,7 +52,7 @@ their HOL4 replay. Reproducing the observations requires a recorder.
 | `test_pqr_v2` | out of scope | | PQR (class `0x06`) and `hor64` opcodes are V2-only; V0 verifier: `UnknownOpCode` |
 | `test_err_pqr_divide_by_zero` | out of scope | | PQR opcodes are V2-only; V0 verifier: `UnknownOpCode` |
 | `test_err_pqr_divide_overflow` | out of scope | | PQR opcodes are V2-only; V0 verifier: `UnknownOpCode` |
-| `test_memory_instructions` | ported | `up_test_memory_instructions_1`..`_16` | (c) V0 run of the V0/V4 loop |
+| `test_memory_instructions` | ported | `up_test_memory_instructions_1`..`_16` | (c) the V0 program of the V0/V4 loop |
 | `test_hor64` | out of scope | | `hor64` is V2-only; tried at V0, verifier: `UnknownOpCode(247, 1)` |
 | `test_ldxh_same_reg` | ported | `up_test_ldxh_same_reg` |  |
 | `test_err_ldxdw_oob` | ported | `up_test_err_ldxdw_oob` |  |
@@ -57,25 +64,25 @@ their HOL4 replay. Reproducing the observations requires a recorder.
 | `test_stxb_all` | ported | `up_test_stxb_all` |  |
 | `test_stxb_all2` | ported | `up_test_stxb_all2` |  |
 | `test_stxb_chain` | ported | `up_test_stxb_chain` |  |
-| `test_exit_capped` | ported | `up_test_exit_capped` | (c) V0 run of the V0/V4 loop |
-| `test_exit_without_value` | ported | `up_test_exit_without_value` | (c) V0 run of the V0/V4 loop |
-| `test_exit` | ported | `up_test_exit` | (c) V0 run of the V0/V4 loop |
-| `test_early_exit` | ported | `up_test_early_exit` | (c) V0 run of the V0/V4 loop |
+| `test_exit_capped` | ported | `up_test_exit_capped` | (c) the V0 program of the V0/V4 loop |
+| `test_exit_without_value` | ported | `up_test_exit_without_value` | (c) the V0 program of the V0/V4 loop |
+| `test_exit` | ported | `up_test_exit` | (c) the V0 program of the V0/V4 loop |
+| `test_early_exit` | ported | `up_test_early_exit` | (c) the V0 program of the V0/V4 loop |
 | `test_exit_to_nothing_is_capped` | out of scope | | its `entrypoint:` label is at pc 1; cases start at slot 0 |
 | `test_ja` | ported | `up_test_ja` |  |
 | `test_conditional_jumps` | ported | `up_test_conditional_jumps_1`..`_52` | partial: `from_text_bytes` moved from V3 to V0; the `BPF_JMP64` imm/reg programs only, the 52 `BPF_JMP32` ones are V3+ (V0 verifier: `UnknownOpCode`) |
 | `test_stack1` | ported | `up_test_stack1` |  |
-| `test_stack2` | ported | `up_test_stack2` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
-| `test_string_stack` | ported | `up_test_string_stack` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_stack2` | ported | `up_test_stack2` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_string_stack` | ported | `up_test_string_stack` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
 | `test_err_stack_out_of_bound` | ported | `up_test_err_stack_out_of_bound_1`..`_2` | (d) upstream: versions V0..=V4 (assembled at V4), stack frame gaps off |
-| `test_dynamic_stack_frames_sbpfv1` | ported | `up_test_dynamic_stack_frames_sbpfv1_1`..`_5` | (d) upstream: V1; at V0 the assembler turns every `add64 r10, imm` into a no-op, so frames stay fixed |
-| `test_entrypoint_exit` | ported | `up_test_entrypoint_exit` | (c) V0 run of the V0/V0..=V4 loop |
-| `test_stack_call_depth_tracking` | ported | `up_test_stack_call_depth_tracking_1`..`_2` | (c) V0 run of the V0/V0..=V4 loop; (d) upstream: `max_call_depth` 2 |
+| `test_dynamic_stack_frames_sbpfv1` | ported | `up_test_dynamic_stack_frames_sbpfv1_1`..`_5` | (d) upstream: V1; at V1 the program moves r10 itself; at V0 the assembler turns every `add64 r10, imm` into a no-op, so frames stay fixed |
+| `test_entrypoint_exit` | ported | `up_test_entrypoint_exit` | (c) the V0 program of the V0/V0..=V4 loop |
+| `test_stack_call_depth_tracking` | ported | `up_test_stack_call_depth_tracking_1`..`_2` | (c) the V0 program of the V0/V0..=V4 loop; (d) upstream: `max_call_depth` 2 |
 | `test_err_mem_access_out_of_bound` | ported | `up_test_err_mem_access_out_of_bound_1`..`_4` | `from_text_bytes` moved from V4 to V0 |
 | `test_relative_call_sbpfv0` | out of scope | | loads an ELF file |
 | `test_relative_call_sbpfv3` | out of scope | | loads a V3 ELF file |
 | `test_bpf_to_bpf_scratch_registers` | ported | `up_test_bpf_to_bpf_scratch_registers` |  |
-| `test_syscall_parameter_on_stack` | ported | `up_test_syscall_parameter_on_stack` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_syscall_parameter_on_stack` | ported | `up_test_syscall_parameter_on_stack` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
 | `test_callx` | ported | `up_test_callx` |  |
 | `test_err_callx_oob_low` | ported | `up_test_err_callx_oob_low` | (d) upstream: V0 only |
 | `test_err_callx_oob_high` | ported | `up_test_err_callx_oob_high` |  |
@@ -84,18 +91,18 @@ their HOL4 replay. Reproducing the observations requires a recorder.
 | `test_bpf_to_bpf_depth` | ported | `up_test_bpf_to_bpf_depth_1`..`_4` | (d) upstream: `max_call_depth` 20 and 64; each run's input and budget kept, all run at 64 |
 | `test_err_reg_stack_depth` | ported | `up_test_err_reg_stack_depth_1`..`_2` | (d) upstream: `max_call_depth` 20 and 64; each run's budget kept, all run at 64 |
 | `test_call_save` | out of scope | | commented out upstream (TODO), and registers a syscall |
-| `test_err_syscall_string` | ported | `up_test_err_syscall_string` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
-| `test_syscall_string` | ported | `up_test_syscall_string` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
-| `test_syscall` | ported | `up_test_syscall` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
-| `test_call_gather_bytes` | ported | `up_test_call_gather_bytes` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
-| `test_call_memfrob` | ported | `up_test_call_memfrob` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_err_syscall_string` | ported | `up_test_err_syscall_string` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_syscall_string` | ported | `up_test_syscall_string` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_syscall` | ported | `up_test_syscall` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_call_gather_bytes` | ported | `up_test_call_gather_bytes` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_call_memfrob` | ported | `up_test_call_memfrob` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
 | `test_nested_vm_syscall` | out of scope | | nested VM run from a syscall |
 | `test_tight_infinite_loop_conditional` | ported | `up_test_tight_infinite_loop_conditional` |  |
 | `test_tight_infinite_loop_unconditional` | ported | `up_test_tight_infinite_loop_unconditional` |  |
 | `test_tight_infinite_recursion` | ported | `up_test_tight_infinite_recursion` |  |
 | `test_tight_infinite_recursion_callx` | ported | `up_test_tight_infinite_recursion_callx` |  |
-| `test_instruction_count_syscall` | ported | `up_test_instruction_count_syscall` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
-| `test_err_instruction_count_syscall_capped` | ported | `up_test_err_instruction_count_syscall_capped` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_instruction_count_syscall` | ported | `up_test_instruction_count_syscall` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_err_instruction_count_syscall_capped` | ported | `up_test_err_instruction_count_syscall_capped` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
 | `test_err_non_terminate_capped` | ported | `up_test_err_non_terminate_capped_1`..`_2` |  |
 | `test_err_capped_before_exception` | ported | `up_test_err_capped_before_exception_1`..`_2` |  |
 | `test_err_exit_capped` | ported | `up_test_err_exit_capped_1`..`_3` |  |
@@ -124,7 +131,7 @@ their HOL4 replay. Reproducing the observations requires a recorder.
 | `test_tcp_sack_match` | ported | `up_test_tcp_sack_match` |  |
 | `test_tcp_sack_nomatch` | ported | `up_test_tcp_sack_nomatch` |  |
 | `test_total_chaos` | out of scope | | randomized programs, interpreter vs JIT |
-| `test_call_imm_does_not_dispatch_syscalls` | ported | `up_test_call_imm_does_not_dispatch_syscalls` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_call_imm_does_not_dispatch_syscalls` | ported | `up_test_call_imm_does_not_dispatch_syscalls` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
 | `test_callx_unsupported_instruction_and_exceeded_max_instructions` | ported | `up_test_callx_unsupported_instruction_and_exceeded_max_instructions` |  |
 | `test_capped_after_callx` | ported | `up_test_capped_after_callx` |  |
 | `test_err_fixed_stack_out_of_bound` | ported | `up_test_err_fixed_stack_out_of_bound` | (d) upstream: V0 only, `max_call_depth` 3 |
@@ -137,7 +144,7 @@ their HOL4 replay. Reproducing the observations requires a recorder.
 | `test_mul` | ported | `up_test_mul_1`..`_6` | (d) upstream: V0 only |
 | `test_div` | ported | `up_test_div_1`..`_7` | (d) upstream: V0 only |
 | `test_mod` | ported | `up_test_mod_1`..`_5` | (d) upstream: V0 only |
-| `test_symbol_relocation` | ported | `up_test_symbol_relocation` | (c) V0 run of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
+| `test_symbol_relocation` | ported | `up_test_symbol_relocation` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
 | `test_stack_gaps` | ported | `up_test_stack_gaps` | (c) the V0 program; the V3..=V4 one is out |
 | `test_direct_stores` | ported | `up_test_direct_stores` | (d) upstream: address translation off and on; on here, so the two runs are one case |
 
