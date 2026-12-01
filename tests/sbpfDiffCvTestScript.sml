@@ -5,4 +5,4 @@ Ancestors
 Libs
   cv_transLib wordsLib sbpfDiffReplay sbpfDiffCases sbpfDiffCasesVasa
 
-val () = sbpfDiffReplay.replay “V0” "" sbpfDiffCases.cases sbpfDiffCasesVasa.cases;
+val () = sbpfDiffReplay.replay “V0” sbpfDiffReplay.all_off "" sbpfDiffCases.cases sbpfDiffCasesVasa.cases;

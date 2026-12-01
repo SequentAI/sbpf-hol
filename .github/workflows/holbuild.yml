@@ -30,7 +30,8 @@ jobs:
           holbuild buildhol
           holbuild -j1 --max-heap 6000 build sbpfHolTheory
           holbuild check sbpfHolTheory sbpfIsaTheory sbpfIsaPropsTheory sbpfIsaCvTheory \
-            sbpfDiffTestTheory sbpfDiffCvTestTheory sbpfDiffCvTestV1Theory sbpfSyscallTestTheory \
+            sbpfDiffTestTheory sbpfDiffCvTestTheory sbpfDiffCvTestV1Theory sbpfDiffCvTestV3Theory \
+            sbpfSyscallTestTheory
             sbpfVersionTestTheory
 
       - name: Verify no failed-prefix checkpoints remain

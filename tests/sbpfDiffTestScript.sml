@@ -80,11 +80,16 @@ Definition test_state_def:
 End
 
 (* `test_state` for `ver`: without stack gaps where the version has none,
-   and with r10 at the stack's end under `manual_stack_frame_bump`
-   (`vm.rs:382-386`) *)
+   with the read-only text at address 0 under `enable_lower_rodata_vaddr`
+   (`elf.rs:490-498`; the text's own address, which `callx` subtracts,
+   stays at 0x1_0000_0000), and with r10 at the stack's end under
+   `manual_stack_frame_bump` (`vm.rs:382-386`) *)
 Definition test_state_at_def:
   test_state_at ver vasa text input budget =
-    let st = test_state (vasa ∨ ¬stack_frame_gaps ver) text input budget in
+    let st0 = test_state (vasa ∨ ¬stack_frame_gaps ver) text input budget;
+        st = if enable_lower_rodata_vaddr ver then
+               st0 with mem := (test_text_region text with vaddr := 0w) :: TL st0.mem
+             else st0 in
     if manual_stack_frame_bump ver then
       write_reg 10 (n2w (stack_start + max_call_depth * stack_frame_size)) st
     else st

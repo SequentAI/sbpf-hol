@@ -3,9 +3,9 @@
 
   Reference: solana-sbpf 0.24.0 (a275924d) `src/interpreter.rs`, `src/ebpf.rs`,
   `src/memory_region.rs`, `src/vm.rs`, under the `Config` agave v4.4.1
-  (5bb30402) builds in `syscalls/src/lib.rs:313-358`. sBPF V0 and V1 are
-  implemented. Every other version, and every feature regime the model does
-  not implement, gives `Unsupported`.
+  (5bb30402) builds in `syscalls/src/lib.rs:313-358`. sBPF V0, V1 and V3
+  are implemented. Every other version, and every feature regime the model
+  does not implement, gives `Unsupported`.
 
   `exec` runs instructions until the program exits, fails or reaches a
   syscall; `run` also performs syscalls through the environment parameter
@@ -158,9 +158,10 @@ End
    maps the account's own data (`direct` regions). agave enables V0 to V3
    unless `disable_sbpf_v0_execution` holds without
    `reenable_sbpf_v0_execution`, and then only V3 (`syscalls/src/lib.rs:333-339`);
-   of those, V0 and V1 are modelled. *)
+   of those, V0, V1 and V3 are modelled. *)
 Definition supported_def:
   supported ver feat ⇔
+    ver = V3 ∨
     (ver = V0 ∨ ver = V1) ∧
     (¬feat.disable_sbpf_v0_execution ∨ feat.reenable_sbpf_v0_execution)
 End
@@ -216,7 +217,9 @@ End
 (* Register numbers are 0..10; sizes are in bytes; offsets are sign-extended.
    `LdxF` and `StF` are `Ldx` and `St` under `manual_stack_frame_bump`, where
    a failed access names its region even on the stack
-   (`memory_region.rs:1009`). *)
+   (`memory_region.rs:1009`). `Jmp32` compares the low 32 bits
+   (`enable_jmp32`). `StaticCall src imm` is `call imm` under
+   `static_syscalls`, with its source register field. *)
 Datatype:
   inst = Alu32 alu num operand
        | Alu64 alu num operand
@@ -234,6 +237,8 @@ Datatype:
        | Exit
        | LdxF num num num word64
        | StF num num word64 operand
+       | Jmp32 cond num operand word64
+       | StaticCall num word64
 End
 
 (* The fields of an instruction slot, as `ebpf::get_insn_unchecked`. *)
@@ -277,17 +282,19 @@ Definition cond_of_def:
     if n = 13 then SOME Jsle else NONE
 End
 
-(* Opcodes of V0 and V1, as the interpreter's match arms for them
-   (`interpreter.rs`): V1 changes no opcode. *)
+(* Opcodes of V0, V1 and V3, as the interpreter's match arms for them
+   (`interpreter.rs`): V1 changes no opcode, and V3 adds the 22 `jmp32`
+   ones (`:489-511`). *)
 Definition known_opcode_def:
   known_opcode ver opc ⇔
-    (ver = V0 ∨ ver = V1) ∧
+    (ver = V0 ∨ ver = V1 ∨ ver = V3) ∧
     (opc = 0x18 ∨
      MEM opc [0x61; 0x69; 0x71; 0x79; 0x62; 0x6a; 0x72; 0x7a;
               0x63; 0x6b; 0x73; 0x7b; 0x84; 0x87; 0xd4; 0xdc;
               0x05; 0x85; 0x8d; 0x95] ∨
      ((opc MOD 8 = 4 ∨ opc MOD 8 = 7) ∧ IS_SOME (alu_of (opc DIV 16))) ∨
-     (opc MOD 8 = 5 ∧ IS_SOME (cond_of (opc DIV 16))))
+     (opc MOD 8 = 5 ∧ IS_SOME (cond_of (opc DIV 16))) ∨
+     (enable_jmp32 ver ∧ opc MOD 8 = 6 ∧ IS_SOME (cond_of (opc DIV 16))))
 End
 
 Definition size_of_def:
@@ -304,11 +311,13 @@ End
    (`NONE` past the end of the text). It is `NONE` on an opcode the version
    does not have and on every slot the verifier's per-instruction checks
    reject (sbpf `verifier.rs:172-220, 228-416`): registers, nonzero division
-   immediates, shift ranges, `le`/`be` widths, `callx` registers, `lddw`'s
-   second slot, and under `manual_stack_frame_bump` the 64-byte alignment
-   of `add64 r10, imm` (`:184, 295-297`), the one write to r10 it allows.
-   Jump targets are the verifier's whole-program check and are not checked
-   here. *)
+   immediates, shift ranges, `le`/`be` widths, `callx` registers (the
+   destination register under `callx_uses_dst_reg`, else the immediate),
+   `lddw`'s second slot, and under `manual_stack_frame_bump` the 64-byte
+   alignment of `add64 r10, imm` (`:184, 295-297`), the one write to r10 it
+   allows. The verifier accepts `call imm` with any source register up to
+   10 (`:407`). Jump targets are the verifier's whole-program check and are
+   not checked here. *)
 Definition decode_def:
   decode ver (w:word64) (next:word64 option) =
     let opc = slot_opc w; dst = slot_dst w; src = slot_src w;
@@ -333,8 +342,11 @@ Definition decode_def:
          SOME (if opc = 0xd4 then Le (w2n imm) dst else Be (w2n imm) dst)
        else NONE)
     else if opc = 0x05 then SOME (Ja off)
-    else if opc = 0x85 then SOME (Call (w2w imm))
-    else if opc = 0x8d then (if w2n imm < 10 then SOME (Callx (w2n imm)) else NONE)
+    else if opc = 0x85 then
+      SOME (if static_syscalls ver then StaticCall src imm else Call (w2w imm))
+    else if opc = 0x8d then
+      (if callx_uses_dst_reg ver then SOME (Callx dst)
+       else if w2n imm < 10 then SOME (Callx (w2n imm)) else NONE)
     else if opc = 0x95 then SOME Exit
     else if opc MOD 8 = 1 then
       SOME (if manual_stack_frame_bump ver then LdxF (size_of opc) dst src off
@@ -343,10 +355,12 @@ Definition decode_def:
       (let s = if opc MOD 8 = 2 then Imm imm else Reg src in
        SOME (if manual_stack_frame_bump ver then StF (size_of opc) dst off s
              else St (size_of opc) dst off s))
-    else if opc MOD 8 = 5 then
+    else if opc MOD 8 = 5 ∨ opc MOD 8 = 6 then
       (case cond_of (opc DIV 16) of
        | NONE => NONE
-       | SOME c => SOME (Jmp c dst (if opc DIV 8 MOD 2 = 0 then Imm imm else Reg src) off))
+       | SOME c =>
+           let s = if opc DIV 8 MOD 2 = 0 then Imm imm else Reg src in
+           SOME (if opc MOD 8 = 5 then Jmp c dst s off else Jmp32 c dst s off))
     else
       case alu_of (opc DIV 16) of
       | NONE => NONE
@@ -658,6 +672,24 @@ Definition cond_holds_def:
     | Jsle => a <= b
 End
 
+(* The `jmp32` conditions (`interpreter.rs:489-511`): on the low 32 bits,
+   signed as i32 *)
+Definition cond_holds32_def:
+  cond_holds32 c (a:word32) (b:word32) ⇔
+    case c of
+    | Jeq => a = b
+    | Jne => a ≠ b
+    | Jgt => a >+ b
+    | Jge => a >=+ b
+    | Jlt => a <+ b
+    | Jle => a <=+ b
+    | Jset => a && b ≠ 0w
+    | Jsgt => a > b
+    | Jsge => a >= b
+    | Jslt => a < b
+    | Jsle => a <= b
+End
+
 Definition operand_val_def:
   operand_val (Imm v) st = v ∧
   operand_val (Reg n) st = read_reg n st
@@ -752,9 +784,23 @@ Definition exec_inst_def:
     | Jmp c d s off =>
         Continue (st with pc := if cond_holds c (read_reg d st) (operand_val s st)
                                 then st.pc + 1w + off else st.pc + 1w)
+    | Jmp32 c d s off =>
+        Continue (st with pc := if cond_holds32 c (w2w (read_reg d st)) (w2w (operand_val s st))
+                                then st.pc + 1w + off else st.pc + 1w)
     | Call imm =>
         if IS_SOME (lookup (w2n imm) prog.syscalls) then Stop (AtSyscall (w2n imm))
         else call_internal stride prog (w2n imm) F st
+    (* `call imm` under `static_syscalls` (`:552-587`): source 0 is a
+       syscall by key, source 1 a call to the pc `imm` slots after the next,
+       if in the text; anything else is unsupported. *)
+    | StaticCall src imm =>
+        if src = 0 ∧ IS_SOME (lookup (w2n (w2w imm : word32)) prog.syscalls) then
+          Stop (AtSyscall (w2n (w2w imm : word32)))
+        else if src = 1 ∧ w2n (st.pc + 1w + imm) < prog.text_len then
+          (case push_frame stride st of
+           | NONE => Stop (Failed CallDepthExceeded)
+           | SOME st' => Continue (st' with pc := st.pc + 1w + imm))
+        else Stop (Failed UnsupportedInstruction)
     | Callx r =>
         (case push_frame stride st of
          | NONE => Stop (Failed CallDepthExceeded)
@@ -890,7 +936,9 @@ End
 (* `dispatch_syscall` (`:612-618`) and `BuiltinFunctionDefinition::vm`
    (`program.rs:360-379`): the instructions counted so far are consumed,
    the syscall gets r1-r5, and the meter restarts from what remains.
-   Then `call imm` goes on to the internal-call lookup (`:574`). A syscall
+   Then `call imm` goes on to the internal-call lookup (`:574`), which
+   under `static_syscalls` only a source register of 1 takes, so there
+   execution goes on at the next instruction (`:565-573`). A syscall
    outside the model returns NONE; a result with more compute units than
    it got also fails closed. *)
 Definition run_def:
@@ -907,14 +955,16 @@ Definition run_def:
         (case res.sys_r0 of
          | INR e => (st1, Failed (SyscallError e), res.sys_env)
          | INL v =>
-             case call_internal (stack_stride ver feat) prog k T (write_reg 0 v st1) of
+             case (if static_syscalls ver then advance (write_reg 0 v st1)
+                   else call_internal (stack_stride ver feat) prog k T (write_reg 0 v st1)) of
              | Stop r => (st1, r, res.sys_env)
              | Continue st2 => run sys ver feat prog res.sys_env st2))
     | (st', r) => (st', r, env)
 Termination
   WF_REL_TAC ‘measure (λ(sys,ver,feat,prog,env,st). st.budget - st.due)’ >>
   rw[] >> drule exec_syscall >> rw[] >>
-  gvs[call_internal_def, goto_def, push_frame_def, write_reg_def, AllCaseEqs()]
+  gvs[advance_def, call_internal_def, goto_def, push_frame_def, write_reg_def,
+      AllCaseEqs()]
 End
 
 Theorem run_exec:
