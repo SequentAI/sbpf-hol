@@ -268,9 +268,9 @@ local
   fun ipair (a, b) = pairSyntax.mk_pair (inum a, inum b)
   val np = “:num # num”
 in
-  val sys = list “:num # test_syscall”
-              (fn (k, s) => pairSyntax.mk_pair (num k, Parse.Term [QUOTE s]))
-              sbpfSyscallCases.syscalls
+  fun sys_term syscalls =
+    list “:num # test_syscall”
+      (fn (k, s) => pairSyntax.mk_pair (num k, Parse.Term [QUOTE s])) syscalls
   fun case_term ({text, functions, input, budget, result = r, count, regs,
                   stack, heap, input_out, ...} : sbpfSyscallCases.test_case) =
     pairSyntax.list_mk_pair
@@ -286,8 +286,9 @@ end;
 
 (* agave 4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, which is
    off here, so every case runs again with it on and must give the same outcome *)
-fun replay ver what cases =
+fun replay ver what syscalls cases =
   let
+    val sys = sys_term syscalls
     val case_ty = type_of (case_term (hd cases))
     val tm = listSyntax.mk_list (map case_term cases, case_ty)
     fun failures (tag, feat) =
@@ -308,5 +309,5 @@ fun replay ver what cases =
                   String.concatWith ", " (List.take (failed, Int.min (50, length failed))))
   end;
 
-val () = replay “V0” "" sbpfSyscallCases.cases;
-val () = replay “V1” " at V1" sbpfSyscallCasesV1.cases;
+val () = replay “V0” "" sbpfSyscallCases.syscalls sbpfSyscallCases.cases;
+val () = replay “V1” " at V1" sbpfSyscallCasesV1.syscalls sbpfSyscallCasesV1.cases;

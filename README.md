@@ -18,9 +18,9 @@ V1 differs from V0 only in the stack: a program moves its own frame pointer
 with `add64 r10, imm` (a multiple of 64), calls don't move it, and frames have
 no gaps. `sbpfVersionTest` checks each executed version against
 solana-sbpf: the values of its 15 version flags (`program.rs`), that
-`decode` accepts exactly the opcodes `RequisiteVerifier` accepts, its
-verdict on probe slots, and that every accepted opcode occurs in a recorded
-case. Two flags only matter outside execution: `enable_stricter_elf_headers`
+`known_opcode` holds of exactly the opcodes `RequisiteVerifier` accepts, that
+`decode` agrees with the verifier on each recorded probe slot, and that every
+accepted opcode occurs in a recorded case. Two flags only matter outside execution: `enable_stricter_elf_headers`
 (ELF loading) and `enable_lower_rodata_vaddr` (the V3 memory layout).
 
 `isa/` defines decoding, machine state and memory, and execution through
@@ -36,12 +36,11 @@ syscalls. See [upstream test coverage](tests/UPSTREAM.md).
 Install [holbuild](https://github.com/HOL-Theorem-Prover/holbuild) and
 Poly/ML, then run the commands below. The
 [Poly/ML setup action](.github/actions/setup-polyml/action.yml) defines
-the `polyml-tag` used by CI. The heap cap keeps Poly/ML collecting during
-the instruction replays; without it, its heap grows past 12 GB.
+the `polyml-tag` used by CI.
 
 ```sh
 holbuild buildhol
-holbuild -j4 --max-heap 6000 build sbpfHolTheory
+holbuild -j4 build sbpfHolTheory
 holbuild check sbpfHolTheory sbpfIsaTheory sbpfIsaPropsTheory sbpfIsaCvTheory \
   sbpfDiffTestTheory sbpfDiffCvTestTheory sbpfDiffCvTestV1Theory sbpfSyscallTestTheory \
   sbpfVersionTestTheory

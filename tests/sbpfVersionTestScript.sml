@@ -6,8 +6,8 @@
     recorded value;
   - `opcodes_<ver>`: `known_opcode` holds of exactly the opcodes
     `RequisiteVerifier` accepts (`opcode_failures` is empty);
-  - every probe slot decodes exactly when the verifier accepts it, so
-    `decode` has no operand limit of its own;
+  - each recorded probe slot decodes exactly when the verifier accepts
+    it;
   - every accepted opcode is the opcode of some slot in that version's
     recorded instruction cases, which `sbpfDiffCvTest` replays.
 

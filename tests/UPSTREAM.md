@@ -1,7 +1,8 @@
 # solana-sbpf's own tests at V0 and V1
 
 These cases adapt solana-sbpf v0.24.0's `tests/execution.rs` to sBPF V0 and
-V1. They use upstream's assembly or bytes, input and instruction budget. The
+V1. The instruction tests go in the instruction case files and the 12 that
+call syscalls in the syscall case files (below). They use upstream's assembly or bytes, input and instruction budget. The
 cases are named `up_<test>` or `up_<test>_<k>` for tests with multiple
 programs. Upstream usually assembles at V4. These cases assemble and run at
 each of V0 and V1 with Agave's interpreter configuration and a 32 KiB heap,
@@ -150,4 +151,6 @@ Verifier rejections below are V0's; V1 accepts the same 91 opcodes
 
 The table covers 121 upstream tests. Of these, 97 are represented here,
 one in part. The adaptations contribute 245 instruction cases and 12
-syscall cases to the full corpora.
+syscall cases to each version's full corpora, which hold 5,907 instruction
+cases per V0 file, 5,929 per V1 file and 80 syscall cases per version (see
+the [README](../README.md)).

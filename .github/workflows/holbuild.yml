@@ -28,7 +28,7 @@ jobs:
       - name: Build and check HOL theories
         run: |
           holbuild buildhol
-          holbuild -j1 --max-heap 6000 build sbpfHolTheory
+          holbuild -j1 build sbpfHolTheory
           holbuild check sbpfHolTheory sbpfIsaTheory sbpfIsaPropsTheory sbpfIsaCvTheory \
             sbpfDiffTestTheory sbpfDiffCvTestTheory sbpfDiffCvTestV1Theory sbpfSyscallTestTheory \
             sbpfVersionTestTheory

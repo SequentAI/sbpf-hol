@@ -60,6 +60,9 @@ fun failed_cases ver vasa feat cases =
         val tm = listSyntax.mk_list (map case_term batch, case_ty)
         val th = cv_eval “failures ^ver ^vasa ^feat 0 ^tm”
         val ns = map numSyntax.int_of_term (fst (listSyntax.dest_list (rhs (concl th))))
+        (* Collect each batch's garbage: left to itself, Poly/ML grows its
+           heap past 12 GB over a version's three replays. *)
+        val () = PolyML.fullGC ()
       in map (fn i => #name (List.nth (batch, i))) ns end)
       (chunks 200 cases))
   end;
