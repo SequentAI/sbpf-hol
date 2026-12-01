@@ -1,0 +1,132 @@
+(*
+  The model against solana-sbpf 0.24.0's own description of each version it
+  executes, recorded in `sbpfVersionTable`:
+
+  - `flags_<ver>`: every per-version flag (`program.rs:28-94`) has the
+    recorded value;
+  - `opcodes_<ver>`: `known_opcode` holds of exactly the opcodes
+    `RequisiteVerifier` accepts (`opcode_failures` is empty);
+  - each recorded probe slot decodes exactly when the verifier accepts
+    it;
+  - every accepted opcode is the opcode of some slot in that version's
+    recorded instruction cases, which `sbpfDiffCvTest` replays.
+
+  A disagreement fails the build.
+*)
+Theory sbpfVersionTest
+Ancestors
+  sbpfIsa sbpfIsaCv cv_std
+Libs
+  cv_transLib wordsLib sbpfVersionTable sbpfDiffCases sbpfDiffCasesV1
+
+(* The positions of the probes on which `decode` and the verifier disagree *)
+Definition slot_failures_def:
+  slot_failures ver n [] = [] ∧
+  slot_failures ver n ((w, next, ok)::ps) =
+    (if IS_SOME (decode ver w next) = ok then [] else [n:num]) ++
+    slot_failures ver (n + 1) ps
+End
+
+val () = cv_auto_trans slot_failures_def;
+
+(* The opcodes below 256 on which `known_opcode` and the list `ops` of the
+   opcodes the verifier accepts disagree *)
+Definition opcode_failures_def:
+  opcode_failures ver ops =
+    FILTER (λopc. ¬(known_opcode ver opc ⇔ MEM opc ops)) (COUNT_LIST 256)
+End
+
+val () = cv_auto_trans opcode_failures_def;
+
+fun w64 s = wordsSyntax.mk_wordi (Arbnum.fromString s, 64);
+
+(* The recorded instruction cases of each version *)
+fun case_texts "V0" = map #text sbpfDiffCases.cases
+  | case_texts "V1" = map #text sbpfDiffCasesV1.cases
+  | case_texts v = raise Fail ("sbpfVersionTest: no cases for " ^ v);
+
+(* The opcodes of a program's slots, skipping each `lddw`'s second slot *)
+fun text_opcodes [] = []
+  | text_opcodes (w :: ws) =
+      let val opc = Arbnum.toInt (Arbnum.mod (Arbnum.fromString w, Arbnum.fromInt 256))
+      in opc :: text_opcodes (if opc = 0x18 andalso not (null ws) then tl ws else ws) end;
+
+(* The model's per-version flags; a row must give each exactly once *)
+val flag_names =
+  ["manual_stack_frame_bump", "stack_frame_gaps", "enable_pqr",
+   "explicit_sign_extension_of_results", "swap_sub_reg_imm_operands",
+   "disable_neg", "callx_uses_src_reg", "disable_lddw", "disable_le",
+   "move_memory_instruction_classes", "static_syscalls",
+   "enable_stricter_elf_headers", "enable_lower_rodata_vaddr", "enable_jmp32",
+   "callx_uses_dst_reg"];
+
+fun sorted xs = Listsort.sort String.compare xs;
+
+fun check_row ({version, flags, opcodes, slots} : sbpfVersionTable.version_row) =
+  let
+    val () =
+      if sorted (map #1 flags) = sorted flag_names then () else
+      raise Fail ("sbpfVersionTest: " ^ version ^ ": the row's flags are not the model's 15")
+    val () =
+      if null slots then raise Fail ("sbpfVersionTest: " ^ version ^ ": no probe slots")
+      else ()
+    val ver = Parse.Term [QUOTE version]
+    fun flag (name, b) =
+      let val t = mk_comb (Parse.Term [QUOTE name], ver) in if b then t else mk_neg t end
+    val flags_th = EQT_ELIM (EVAL (list_mk_conj (map flag flags)))
+    val ops = listSyntax.mk_list (map numSyntax.term_of_int opcodes, “:num”)
+    val opcodes_th = cv_eval “opcode_failures ^ver ^ops”
+    val () =
+      if listSyntax.is_nil (rhs (concl opcodes_th)) then () else
+      raise Fail ("sbpfVersionTest: " ^ version ^ ": known_opcode and the verifier disagree on " ^
+                  term_to_string (rhs (concl opcodes_th)))
+    val probe_ty = “:word64 # word64 option # bool”
+    fun probe (w, next, ok) =
+      pairSyntax.list_mk_pair
+        [w64 w,
+         (case next of NONE => optionSyntax.mk_none “:word64”
+                     | SOME n => optionSyntax.mk_some (w64 n)),
+         if ok then T else F]
+    (* in batches of 500, numbered from `i` *)
+    fun failures _ [] = []
+      | failures i ps =
+          let
+            val (b, rest) =
+              if length ps <= 500 then (ps, [])
+              else (List.take (ps, 500), List.drop (ps, 500))
+            val tm = listSyntax.mk_list (map probe b, probe_ty)
+            val th = cv_eval “slot_failures ^ver ^(numSyntax.term_of_int i) ^tm”
+          in
+            map numSyntax.int_of_term (fst (listSyntax.dest_list (rhs (concl th)))) @
+            failures (i + 500) rest
+          end
+    val bad = failures 0 slots
+    val () =
+      if null bad then () else
+      raise Fail ("sbpfVersionTest: " ^ version ^ ": decode and the verifier disagree on " ^
+                  Int.toString (length bad) ^ " of " ^ Int.toString (length slots) ^
+                  " probe slots, first " ^ #1 (List.nth (slots, hd bad)))
+    val seen = List.concat (map text_opcodes (case_texts version))
+    val missing = List.filter (fn opc => not (List.exists (fn x => x = opc) seen)) opcodes
+    val () =
+      if null missing then () else
+      raise Fail ("sbpfVersionTest: no " ^ version ^ " case has the opcodes " ^
+                  String.concatWith ", " (map Int.toString missing))
+  in
+    print ("sbpfVersionTest: " ^ version ^ ": " ^ Int.toString (length flags) ^
+           " flags, " ^ Int.toString (length opcodes) ^ " opcodes, each in a recorded case, " ^
+           Int.toString (length slots) ^ " probe slots agree with solana-sbpf\n");
+    (version, flags_th, opcodes_th)
+  end;
+
+val checked = map check_row sbpfVersionTable.rows;
+
+fun checked_th v sel =
+  case List.find (fn (x, _, _) => x = v) checked of
+    SOME row => sel row
+  | NONE => raise Fail ("sbpfVersionTest: no recorded row for " ^ v);
+
+Theorem flags_V0 = checked_th "V0" #2
+Theorem opcodes_V0 = checked_th "V0" #3
+Theorem flags_V1 = checked_th "V1" #2
+Theorem opcodes_V1 = checked_th "V1" #3

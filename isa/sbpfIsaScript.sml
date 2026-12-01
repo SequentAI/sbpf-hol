@@ -3,7 +3,7 @@
 
   Reference: solana-sbpf 0.24.0 (a275924d) `src/interpreter.rs`, `src/ebpf.rs`,
   `src/memory_region.rs`, `src/vm.rs`, under the `Config` agave v4.4.1
-  (5bb30402) builds in `syscalls/src/lib.rs:313-358`. Only sBPF V0 is
+  (5bb30402) builds in `syscalls/src/lib.rs:313-358`. sBPF V0 and V1 are
   implemented. Every other version, and every feature regime the model does
   not implement, gives `Unsupported`.
 
@@ -23,6 +23,68 @@ Libs
 
 Datatype:
   version = V0 | V1 | V2 | V3 | V4
+End
+
+(* The per-version flags, sbpf `program.rs:28-94`, word for word. sbpf's
+   `Reserved` version is not modelled, so `≥ V3` is V3 or V4. *)
+Definition manual_stack_frame_bump_def:
+  manual_stack_frame_bump ver ⇔ ver = V1 ∨ ver = V2
+End
+
+Definition stack_frame_gaps_def:
+  stack_frame_gaps ver ⇔ ver = V0
+End
+
+Definition enable_pqr_def:
+  enable_pqr ver ⇔ ver = V2
+End
+
+Definition explicit_sign_extension_of_results_def:
+  explicit_sign_extension_of_results ver ⇔ ver = V2
+End
+
+Definition swap_sub_reg_imm_operands_def:
+  swap_sub_reg_imm_operands ver ⇔ ver = V2
+End
+
+Definition disable_neg_def:
+  disable_neg ver ⇔ ver = V2
+End
+
+Definition callx_uses_src_reg_def:
+  callx_uses_src_reg ver ⇔ ver = V2
+End
+
+Definition disable_lddw_def:
+  disable_lddw ver ⇔ ver = V2
+End
+
+Definition disable_le_def:
+  disable_le ver ⇔ ver = V2
+End
+
+Definition move_memory_instruction_classes_def:
+  move_memory_instruction_classes ver ⇔ ver = V2
+End
+
+Definition static_syscalls_def:
+  static_syscalls ver ⇔ ver = V3 ∨ ver = V4
+End
+
+Definition enable_stricter_elf_headers_def:
+  enable_stricter_elf_headers ver ⇔ ver = V3 ∨ ver = V4
+End
+
+Definition enable_lower_rodata_vaddr_def:
+  enable_lower_rodata_vaddr ver ⇔ ver = V3 ∨ ver = V4
+End
+
+Definition enable_jmp32_def:
+  enable_jmp32 ver ⇔ ver = V3 ∨ ver = V4
+End
+
+Definition callx_uses_dst_reg_def:
+  callx_uses_dst_reg ver ⇔ ver = V3 ∨ ver = V4
 End
 
 (* agave v4.4.1 `svm-feature-set/src/lib.rs:3-54`, field for field *)
@@ -93,14 +155,23 @@ End
    `transaction.rs:689`; program-runtime `vm.rs:206` and `cpi.rs:353, 464,
    806` only fetch the flag and pass it to those), so with SIMD-0460 off it
    changes nothing and is ignored; with both on, an account's data region
-   maps the account's own data (`direct` regions). V0 executes
+   maps the account's own data (`direct` regions). agave enables V0 to V3
    unless `disable_sbpf_v0_execution` holds without
-   `reenable_sbpf_v0_execution` (`syscalls/src/lib.rs:333-338`). *)
+   `reenable_sbpf_v0_execution`, and then only V3 (`syscalls/src/lib.rs:333-339`);
+   of those, V0 and V1 are modelled. *)
 Definition supported_def:
   supported ver feat ⇔
-    ver = V0 ∧
+    (ver = V0 ∨ ver = V1) ∧
     (¬feat.disable_sbpf_v0_execution ∨ feat.reenable_sbpf_v0_execution)
 End
+
+Theorem supported_V0:
+  supported V0 feat ⇔
+    ¬feat.disable_sbpf_v0_execution ∨ feat.reenable_sbpf_v0_execution
+Proof
+  rw[supported_def]
+QED
+
 (* ------------------------------------------------------------------------
    Runtime constants: agave's `Config`, with sbpf's address layout
    ------------------------------------------------------------------------ *)
@@ -142,7 +213,10 @@ Datatype:
   operand = Imm word64 | Reg num
 End
 
-(* Register numbers are 0..10; sizes are in bytes; offsets are sign-extended. *)
+(* Register numbers are 0..10; sizes are in bytes; offsets are sign-extended.
+   `LdxF` and `StF` are `Ldx` and `St` under `manual_stack_frame_bump`, where
+   a failed access names its region even on the stack
+   (`memory_region.rs:1009`). *)
 Datatype:
   inst = Alu32 alu num operand
        | Alu64 alu num operand
@@ -158,6 +232,8 @@ Datatype:
        | Call word32
        | Callx num
        | Exit
+       | LdxF num num num word64
+       | StF num num word64 operand
 End
 
 (* The fields of an instruction slot, as `ebpf::get_insn_unchecked`. *)
@@ -201,10 +277,11 @@ Definition cond_of_def:
     if n = 13 then SOME Jsle else NONE
 End
 
-(* Opcodes of V0, as the interpreter's match arms for V0 (`interpreter.rs`). *)
+(* Opcodes of V0 and V1, as the interpreter's match arms for them
+   (`interpreter.rs`): V1 changes no opcode. *)
 Definition known_opcode_def:
   known_opcode ver opc ⇔
-    ver = V0 ∧
+    (ver = V0 ∨ ver = V1) ∧
     (opc = 0x18 ∨
      MEM opc [0x61; 0x69; 0x71; 0x79; 0x62; 0x6a; 0x72; 0x7a;
               0x63; 0x6b; 0x73; 0x7b; 0x84; 0x87; 0xd4; 0xdc;
@@ -224,19 +301,23 @@ Definition shift_ok_def:
 End
 
 (* `decode ver w next` decodes the slot `w`, whose following slot is `next`
-   (`NONE` past the end of the text). It is `NONE` on an opcode V0 does not
-   have and on every slot the verifier's per-instruction checks reject
-   (sbpf `verifier.rs:172-220, 228-416`): registers, nonzero division
-   immediates, shift ranges, `le`/`be` widths, `callx` registers, and
-   `lddw`'s second slot. Jump targets are the verifier's whole-program
-   check and are not checked here. *)
+   (`NONE` past the end of the text). It is `NONE` on an opcode the version
+   does not have and on every slot the verifier's per-instruction checks
+   reject (sbpf `verifier.rs:172-220, 228-416`): registers, nonzero division
+   immediates, shift ranges, `le`/`be` widths, `callx` registers, `lddw`'s
+   second slot, and under `manual_stack_frame_bump` the 64-byte alignment
+   of `add64 r10, imm` (`:184, 295-297`), the one write to r10 it allows.
+   Jump targets are the verifier's whole-program check and are not checked
+   here. *)
 Definition decode_def:
   decode ver (w:word64) (next:word64 option) =
     let opc = slot_opc w; dst = slot_dst w; src = slot_src w;
         off = slot_off w; imm = slot_imm w;
-        store = MEM opc [0x62; 0x6a; 0x72; 0x7a; 0x63; 0x6b; 0x73; 0x7b] in
+        store = MEM opc [0x62; 0x6a; 0x72; 0x7a; 0x63; 0x6b; 0x73; 0x7b];
+        bump = (manual_stack_frame_bump ver ∧ opc = 0x07 ∧ dst = 10) in
     if ¬known_opcode ver opc then NONE else
-    if 10 < src ∨ (9 < dst ∧ ¬(store ∧ dst = 10)) then NONE else
+    if 10 < src ∨ (9 < dst ∧ ¬(store ∧ dst = 10) ∧ ¬bump) then NONE else
+    if bump ∧ imm && 63w ≠ 0w then NONE else
     if opc = 0x18 then
       (case next of
        | SOME w2 =>
@@ -255,9 +336,13 @@ Definition decode_def:
     else if opc = 0x85 then SOME (Call (w2w imm))
     else if opc = 0x8d then (if w2n imm < 10 then SOME (Callx (w2n imm)) else NONE)
     else if opc = 0x95 then SOME Exit
-    else if opc MOD 8 = 1 then SOME (Ldx (size_of opc) dst src off)
-    else if opc MOD 8 = 2 then SOME (St (size_of opc) dst off (Imm imm))
-    else if opc MOD 8 = 3 then SOME (St (size_of opc) dst off (Reg src))
+    else if opc MOD 8 = 1 then
+      SOME (if manual_stack_frame_bump ver then LdxF (size_of opc) dst src off
+            else Ldx (size_of opc) dst src off)
+    else if opc MOD 8 = 2 ∨ opc MOD 8 = 3 then
+      (let s = if opc MOD 8 = 2 then Imm imm else Reg src in
+       SOME (if manual_stack_frame_bump ver then StF (size_of opc) dst off s
+             else St (size_of opc) dst off s))
     else if opc MOD 8 = 5 then
       (case cond_of (opc DIV 16) of
        | NONE => NONE
@@ -317,7 +402,7 @@ Datatype:
               | InputRegion | Allocated
 End
 
-(* sbpf `error.rs` `EbpfError`, the variants the V0 interpreter raises *)
+(* sbpf `error.rs` `EbpfError`, the variants the interpreter raises at the versions modelled *)
 Datatype:
   ebpf_error = ExceededMaxInstructions
              | ExecutionOverrun
@@ -405,8 +490,25 @@ Definition region_contains_def:
     w2n addr < w2n r.vaddr + (if r.gap = 0 then r.len else 2 * r.len)
 End
 
-(* `generate_access_violation` (`:999-1027`). The frame number is
-   `(addr - stack_start) / stack_frame_size` in i64, rounded toward zero. *)
+(* `generate_access_violation` (`:999-1027`) without its stack-frame case,
+   which `manual_stack_frame_bump` versions skip (`:1009`): the error names
+   the 4 GiB slot of `addr`, or `Unallocated` outside every region. *)
+Definition region_violation_def:
+  region_violation acc (addr:word64) len mem =
+    let name =
+      case find_region addr mem of
+      | SOME r =>
+          if ¬region_contains r addr then Unallocated else
+          let k = w2n addr DIV mm_region_size in
+          if k = 1 then ProgramRegion else if k = 2 then StackRegion else
+          if k = 3 then HeapRegion else if k = 4 then InputRegion else Allocated
+      | NONE => Unallocated in
+    AccessViolation acc addr len name
+End
+
+(* `generate_access_violation` for versions with fixed stack frames. The
+   frame number is `(addr - stack_start) / stack_frame_size` in i64, rounded
+   toward zero. *)
 Definition access_violation_def:
   access_violation acc (addr:word64) len mem =
     let a = w2n addr;
@@ -414,16 +516,7 @@ Definition access_violation_def:
                 else &((a - stack_start) DIV stack_frame_size) : int in
     if a < 9223372036854775808 ∧ -1 ≤ frame ∧ frame ≤ &max_call_depth then
       StackAccessViolation acc addr len frame
-    else
-      let name =
-        case find_region addr mem of
-        | SOME r =>
-            if ¬region_contains r addr then Unallocated else
-            let k = a DIV mm_region_size in
-            if k = 1 then ProgramRegion else if k = 2 then StackRegion else
-            if k = 3 then HeapRegion else if k = 4 then InputRegion else Allocated
-        | NONE => Unallocated in
-      AccessViolation acc addr len name
+    else region_violation acc addr len mem
 End
 
 Definition get_byte_def:
@@ -574,13 +667,15 @@ End
    Calls (`interpreter.rs:138-166, 538-604`)
    ------------------------------------------------------------------------ *)
 
-(* How far a call moves r10 (`interpreter.rs:151-162`): two frames where
-   the version has stack frame gaps (V0) and `Config` enables them, one
-   otherwise. agave enables them exactly when SIMD-0460 is off
+(* How far a call moves r10 (`interpreter.rs:151-162`): not at all under
+   `manual_stack_frame_bump`, where the program moves it; otherwise two
+   frames where the version has stack frame gaps and `Config` enables them,
+   one frame otherwise. agave enables them exactly when SIMD-0460 is off
    (`syscalls/src/lib.rs:347`). *)
 Definition stack_stride_def:
   stack_stride ver feat =
-    if ver = V0 ∧ ¬feat.virtual_address_space_adjustments
+    if manual_stack_frame_bump ver then 0
+    else if stack_frame_gaps ver ∧ ¬feat.virtual_address_space_adjustments
     then 2 * stack_frame_size else stack_frame_size
 End
 
@@ -644,6 +739,14 @@ Definition exec_inst_def:
     | St n d off s =>
         (case mem_store (read_reg d st + off) n (operand_val s st) st.mem of
          | INR e => Stop (Failed e)
+         | INL m => advance (st with mem := m))
+    | LdxF n d s off =>
+        (case mem_load (read_reg s st + off) n st.mem of
+         | INR _ => Stop (Failed (region_violation Load (read_reg s st + off) n st.mem))
+         | INL v => advance (write_reg d v st))
+    | StF n d off s =>
+        (case mem_store (read_reg d st + off) n (operand_val s st) st.mem of
+         | INR _ => Stop (Failed (region_violation Store (read_reg d st + off) n st.mem))
          | INL m => advance (st with mem := m))
     | Ja off => Continue (st with pc := st.pc + 1w + off)
     | Jmp c d s off =>

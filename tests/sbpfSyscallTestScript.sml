@@ -1,8 +1,8 @@
 (*
   Differential tests of `run`, the syscall-aware runner: every case in
-  `sbpfSyscallCases` (recorded from solana-sbpf 0.24.0's interpreter, with
-  upstream's test syscalls registered) runs under
-  `run test_sys` with cv_eval, and must agree with the interpreter on the
+  `sbpfSyscallCases` and `sbpfSyscallCasesV1` (recorded from solana-sbpf
+  0.24.0's interpreter at V0 and V1, with upstream's test syscalls
+  registered) runs under `run (test_sys ver)` with cv_eval, and must agree with the interpreter on the
   result, the instruction count, the registers and pc before the last
   instruction, and the bytes of the stack, heap and input regions. The
   build fails, naming the cases, if any disagree.
@@ -17,7 +17,7 @@ Theory sbpfSyscallTest
 Ancestors
   arithmetic sbpfIsa sbpfIsaCv sbpfDiffTest cv_std
 Libs
-  cv_transLib wordsLib sbpfSyscallCases
+  cv_transLib wordsLib sbpfSyscallCases sbpfSyscallCasesV1
 
 Definition test_digit_def:
   test_digit (d:num) =
@@ -95,15 +95,22 @@ Definition test_arg_def:
   test_arg n (args:word64 list) = case DROP n args of [] => 0w | v::_ => v
 End
 
+(* `generate_access_violation` (sbpf `memory_region.rs:999-1027`) at `ver` *)
+Definition test_violation_def:
+  test_violation ver acc addr len mem =
+    if manual_stack_frame_bump ver then region_violation acc addr len mem
+    else access_violation acc addr len mem
+End
+
 (* `MemoryMapping::map` (sbpf `memory_region.rs:806-831`): the region and
    host offset of `len` bytes at `addr` *)
 Definition test_map_mem_def:
-  test_map_mem acc addr len mem =
+  test_map_mem ver acc addr len mem =
     case find_region addr mem of
-    | NONE => INR (access_violation acc addr len mem)
+    | NONE => INR (test_violation ver acc addr len mem)
     | SOME r =>
         case translate acc r addr len of
-        | NONE => INR (access_violation acc addr len mem)
+        | NONE => INR (test_violation ver acc addr len mem)
         | SOME off => INL (r, off)
 End
 
@@ -128,9 +135,10 @@ Termination
   WF_REL_TAC ‘measure (λ(ma,na,i,mb,nb,j). na - i)’
 End
 
-(* One test syscall on r1-r5 (`args`): r0 and the memory, or an error *)
+(* One test syscall at `ver` on r1-r5 (`args`): r0 and the memory, or an
+   error *)
 Definition call_test_syscall_def:
-  call_test_syscall s args mem =
+  call_test_syscall ver s args mem =
     let a1 = test_arg 0 args; a2 = test_arg 1 args in
     case s of
     | GatherBytes =>
@@ -138,21 +146,21 @@ Definition call_test_syscall_def:
     | SyscallU64 => INL (0w, mem)
     | SyscallString =>
         if a2 = 0w then INL (0w, mem) else
-        (case test_map_mem Load a1 (w2n a2) mem of
+        (case test_map_mem ver Load a1 (w2n a2) mem of
          | INR e => INR e
          | INL _ => INL (0w, mem))
     | MemFrob =>
         if a2 = 0w then INL (0w, mem) else
-        (case test_map_mem Store a1 (w2n a2) mem of
+        (case test_map_mem ver Store a1 (w2n a2) mem of
          | INR e => INR e
          | INL (r, off) =>
              INL (0w, replace_region (r with bytes := frob r.bytes off (w2n a2)) mem))
     | StrCmp =>
         if a1 = 0w ∨ a2 = 0w then INL (UINT_MAXw, mem) else
-        (case test_map_mem Load a1 1 mem of
+        (case test_map_mem ver Load a1 1 mem of
          | INR e => INR e
          | INL (ra, i) =>
-             case test_map_mem Load a2 1 mem of
+             case test_map_mem ver Load a2 1 mem of
              | INR e => INR e
              | INL (rb, j) => INL (n2w (strcmp ra.bytes ra.len i rb.bytes rb.len j), mem))
 End
@@ -160,11 +168,11 @@ End
 (* The syscall registered at `k` in `env`, run: r0 or the error's text,
    and the memory *)
 Definition test_call_def:
-  test_call k args mem env =
+  test_call ver k args mem env =
     case lookup k env of
     | NONE => (INR "unregistered", mem)
     | SOME s =>
-        case call_test_syscall s args mem of
+        case call_test_syscall ver s args mem of
         | INR e => (INR (test_ebpf_error_str e), mem)
         | INL (v, m) => (INL v, m)
 End
@@ -172,22 +180,22 @@ End
 (* The syscall environment for `run`: `env` maps each registered key to its
    syscall. None consumes compute units. *)
 Definition test_sys_def:
-  test_sys k args mem (left:num) env =
-    let (r0, m) = test_call k args mem env in SOME (sys_result r0 m left env)
+  test_sys ver k args mem (left:num) env =
+    let (r0, m) = test_call ver k args mem env in SOME (sys_result r0 m left env)
 End
 
 Definition run_test_def:
-  run_test feat prog env st = run test_sys V0 feat prog env st
+  run_test ver feat prog env st = run (test_sys ver) ver feat prog env st
 End
 
-(* `run_def` itself at `sys = test_sys` and V0, folded into `run_test`, so
-   the translation below runs `run`'s own equation *)
+(* `run_def` itself at `sys = test_sys ver`, folded into `run_test`, so the
+   translation below runs `run`'s own equation *)
 Theorem run_test_eq =
   let
     val th = SPEC_ALL run_def
     val (_, args) = strip_comb (lhs (concl th))
-    val th = INST_TY_TERM (match_term (hd args) “test_sys”) th
-    val th = INST [hd (tl args) |-> “V0”] th
+    val th = INST [hd (tl args) |-> “ver:version”] th
+    val th = INST_TY_TERM (match_term (hd args) “test_sys ver”) th
   in
     GEN_ALL (CONV_RULE (DEPTH_CONV BETA_CONV)
                (REWRITE_RULE [GSYM run_test_def, LET_THM] th))
@@ -198,9 +206,9 @@ val () = cv_auto_trans test_sys_def;
 val run_test_pre_def = cv_auto_trans_pre "run_test_pre" run_test_eq;
 
 Theorem run_test_pre[cv_pre]:
-  ∀feat prog env st. run_test_pre feat prog env st
+  ∀ver feat prog env st. run_test_pre ver feat prog env st
 Proof
-  gen_tac >> gen_tac >>
+  ntac 3 gen_tac >>
   completeInduct_on ‘st.budget - st.due’ >> rw[] >>
   simp[Once run_test_pre_def] >> rw[] >>
   first_x_assum irule >> drule exec_syscall >> rw[] >>
@@ -223,9 +231,9 @@ End
 (* The instruction count is what the meter consumed: `budget` less what
    remained at the last syscall, plus what the last stretch counted. *)
 Definition check_sys_case_def:
-  check_sys_case feat sys (text, fns, input, budget, expected, count, regs, stack, heap, inp) ⇔
-    case run_test feat (test_prog text fns with syscalls := keys_of sys)
-           (env_of sys) (test_state F text input budget) of
+  check_sys_case ver feat sys (text, fns, input, budget, expected, count, regs, stack, heap, inp) ⇔
+    case run_test ver feat (test_prog text fns with syscalls := keys_of sys)
+           (env_of sys) (test_state_at ver F text input budget) of
     | (st, r, _) =>
         r = expected ∧ budget - st.budget + st.due = count ∧
         (case regs of NONE => T | SOME rs => st.regs ++ [st.pc] = rs) ∧
@@ -238,14 +246,15 @@ End
 
 (* The positions of the cases that disagree *)
 Definition sys_failures_def:
-  sys_failures feat sys n [] = [] ∧
-  sys_failures feat sys n (c::cs) =
-    (if check_sys_case feat sys c then [] else [n:num]) ++ sys_failures feat sys (n + 1) cs
+  sys_failures ver feat sys n [] = [] ∧
+  sys_failures ver feat sys n (c::cs) =
+    (if check_sys_case ver feat sys c then [] else [n:num]) ++
+    sys_failures ver feat sys (n + 1) cs
 End
 
 val () = cv_auto_trans sys_failures_def;
 
-(* Every feature off: V0 runs, SIMD-0460 and direct mapping are off. *)
+(* Every feature off: V0 to V3 run, SIMD-0460 and direct mapping are off. *)
 val all_off =
   let val ctor = hd (TypeBase.constructors_of “:features”)
       val n = length (fst (strip_fun (type_of ctor)))
@@ -259,9 +268,9 @@ local
   fun ipair (a, b) = pairSyntax.mk_pair (inum a, inum b)
   val np = “:num # num”
 in
-  val sys = list “:num # test_syscall”
-              (fn (k, s) => pairSyntax.mk_pair (num k, Parse.Term [QUOTE s]))
-              sbpfSyscallCases.syscalls
+  fun sys_term syscalls =
+    list “:num # test_syscall”
+      (fn (k, s) => pairSyntax.mk_pair (num k, Parse.Term [QUOTE s])) syscalls
   fun case_term ({text, functions, input, budget, result = r, count, regs,
                   stack, heap, input_out, ...} : sbpfSyscallCases.test_case) =
     pairSyntax.list_mk_pair
@@ -275,30 +284,30 @@ in
        list np ipair stack, list np ipair heap, list np ipair input_out]
 end;
 
-val cases = sbpfSyscallCases.cases;
-val case_ty = type_of (case_term (hd cases));
-
 (* agave 4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, which is
    off here, so every case runs again with it on and must give the same outcome *)
-val failed =
+fun replay ver what syscalls cases =
   let
+    val sys = sys_term syscalls
+    val case_ty = type_of (case_term (hd cases))
     val tm = listSyntax.mk_list (map case_term cases, case_ty)
     fun failures (tag, feat) =
       let
-        val th = cv_eval “sys_failures ^feat ^sys 0 ^tm”
+        val th = cv_eval “sys_failures ^ver ^feat ^sys 0 ^tm”
         val ns = map numSyntax.int_of_term (fst (listSyntax.dest_list (rhs (concl th))))
       in map (fn i => #name (List.nth (cases, i)) ^ tag) ns end
-  in
-    List.concat (map failures
+    val failed = List.concat (map failures
       [("", all_off),
        (" (direct mapping on)", “^all_off with account_data_direct_mapping := T”)])
+  in
+    if null failed then
+      print ("sbpfSyscallTest: " ^ Int.toString (length cases) ^ "/" ^
+             Int.toString (length cases) ^ " cases" ^ what ^ " agree with solana-sbpf\n")
+    else
+      raise Fail ("sbpfSyscallTest: " ^ Int.toString (length failed) ^ " of " ^
+                  Int.toString (length cases) ^ " cases" ^ what ^ " disagree: " ^
+                  String.concatWith ", " (List.take (failed, Int.min (50, length failed))))
   end;
 
-val () =
-  if null failed then
-    print ("sbpfSyscallTest: " ^ Int.toString (length cases) ^ "/" ^
-           Int.toString (length cases) ^ " cases agree with solana-sbpf\n")
-  else
-    raise Fail ("sbpfSyscallTest: " ^ Int.toString (length failed) ^ " of " ^
-                Int.toString (length cases) ^ " cases disagree: " ^
-                String.concatWith ", " (List.take (failed, Int.min (50, length failed))));
+val () = replay “V0” "" sbpfSyscallCases.syscalls sbpfSyscallCases.cases;
+val () = replay “V1” " at V1" sbpfSyscallCasesV1.syscalls sbpfSyscallCasesV1.cases;
