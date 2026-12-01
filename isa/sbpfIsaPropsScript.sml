@@ -98,6 +98,6 @@ Proof
   rename1 `exec ver feat prog st = (st1, res)` >>
   `wf_state st1` by metis_tac[wf_state_exec, FST] >>
   Cases_on `res` >> gvs[] >>
-  BasicProvers.every_case_tac >> gvs[] >>
+  BasicProvers.every_case_tac >> gvs[advance_def] >>
   imp_res_tac wf_state_call_internal >> gvs[]
 QED

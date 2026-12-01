@@ -1,9 +1,13 @@
 (*
-  The model against solana-sbpf 0.24.0's own description of each version it
-  executes, recorded in `sbpfVersionTable`:
+  The model against solana-sbpf 0.24.0's own description of each version,
+  recorded in `sbpfVersionTable`:
 
-  - `flags_<ver>`: every per-version flag (`program.rs:28-94`) has the
-    recorded value;
+  - `flags_<ver>`, for every version: every per-version flag
+    (`program.rs:28-94`) has the recorded value;
+
+  and for each version the model executes (`supported` with every feature
+  off), whose rows alone record opcodes and probes:
+
   - `opcodes_<ver>`: `known_opcode` holds of exactly the opcodes
     `RequisiteVerifier` accepts (`opcode_failures` is empty);
   - each recorded probe slot decodes exactly when the verifier accepts
@@ -17,7 +21,7 @@ Theory sbpfVersionTest
 Ancestors
   sbpfIsa sbpfIsaCv cv_std
 Libs
-  cv_transLib wordsLib sbpfVersionTable sbpfDiffCases sbpfDiffCasesV1
+  cv_transLib wordsLib sbpfVersionTable sbpfDiffCases sbpfDiffCasesV1 sbpfDiffCasesV3
 
 (* The positions of the probes on which `decode` and the verifier disagree *)
 Definition slot_failures_def:
@@ -43,6 +47,7 @@ fun w64 s = wordsSyntax.mk_wordi (Arbnum.fromString s, 64);
 (* The recorded instruction cases of each version *)
 fun case_texts "V0" = map #text sbpfDiffCases.cases
   | case_texts "V1" = map #text sbpfDiffCasesV1.cases
+  | case_texts "V3" = map #text sbpfDiffCasesV3.cases
   | case_texts v = raise Fail ("sbpfVersionTest: no cases for " ^ v);
 
 (* The opcodes of a program's slots, skipping each `lddw`'s second slot *)
@@ -62,18 +67,40 @@ val flag_names =
 
 fun sorted xs = Listsort.sort String.compare xs;
 
-fun check_row ({version, flags, opcodes, slots} : sbpfVersionTable.version_row) =
+(* Every feature off *)
+val all_off =
+  let val ctor = hd (TypeBase.constructors_of “:features”)
+      val n = length (fst (strip_fun (type_of ctor)))
+  in list_mk_comb (ctor, List.tabulate (n, K F)) end;
+
+fun check_flags version flags =
   let
     val () =
       if sorted (map #1 flags) = sorted flag_names then () else
       raise Fail ("sbpfVersionTest: " ^ version ^ ": the row's flags are not the model's 15")
-    val () =
-      if null slots then raise Fail ("sbpfVersionTest: " ^ version ^ ": no probe slots")
-      else ()
     val ver = Parse.Term [QUOTE version]
     fun flag (name, b) =
       let val t = mk_comb (Parse.Term [QUOTE name], ver) in if b then t else mk_neg t end
-    val flags_th = EQT_ELIM (EVAL (list_mk_conj (map flag flags)))
+  in EQT_ELIM (EVAL (list_mk_conj (map flag flags))) end;
+
+fun check_row ({version, flags, opcodes, slots} : sbpfVersionTable.version_row) =
+  let
+    val flags_th = check_flags version flags
+    val ver = Parse.Term [QUOTE version]
+    val executed = aconv (rhs (concl (EVAL “supported ^ver ^all_off”))) T
+  in
+    if not executed then
+      if null opcodes andalso null slots then
+        (print ("sbpfVersionTest: " ^ version ^ ": " ^ Int.toString (length flags) ^
+                " flags agree with solana-sbpf (not executed)\n");
+         (version, flags_th, NONE))
+      else raise Fail ("sbpfVersionTest: " ^ version ^
+                       " is not executed but its row records opcodes or probes")
+    else
+  let
+    val () =
+      if null slots then raise Fail ("sbpfVersionTest: " ^ version ^ ": no probe slots")
+      else ()
     val ops = listSyntax.mk_list (map numSyntax.term_of_int opcodes, “:num”)
     val opcodes_th = cv_eval “opcode_failures ^ver ^ops”
     val () =
@@ -116,7 +143,8 @@ fun check_row ({version, flags, opcodes, slots} : sbpfVersionTable.version_row) 
     print ("sbpfVersionTest: " ^ version ^ ": " ^ Int.toString (length flags) ^
            " flags, " ^ Int.toString (length opcodes) ^ " opcodes, each in a recorded case, " ^
            Int.toString (length slots) ^ " probe slots agree with solana-sbpf\n");
-    (version, flags_th, opcodes_th)
+    (version, flags_th, SOME opcodes_th)
+  end
   end;
 
 val checked = map check_row sbpfVersionTable.rows;
@@ -126,7 +154,13 @@ fun checked_th v sel =
     SOME row => sel row
   | NONE => raise Fail ("sbpfVersionTest: no recorded row for " ^ v);
 
+fun opcodes_th v = valOf (checked_th v #3);
+
 Theorem flags_V0 = checked_th "V0" #2
-Theorem opcodes_V0 = checked_th "V0" #3
+Theorem opcodes_V0 = opcodes_th "V0"
 Theorem flags_V1 = checked_th "V1" #2
-Theorem opcodes_V1 = checked_th "V1" #3
+Theorem opcodes_V1 = opcodes_th "V1"
+Theorem flags_V2 = checked_th "V2" #2
+Theorem flags_V3 = checked_th "V3" #2
+Theorem opcodes_V3 = opcodes_th "V3"
+Theorem flags_V4 = checked_th "V4" #2

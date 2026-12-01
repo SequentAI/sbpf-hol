@@ -1,7 +1,8 @@
 (*
   Differential tests of `run`, the syscall-aware runner: every case in
-  `sbpfSyscallCases` and `sbpfSyscallCasesV1` (recorded from solana-sbpf
-  0.24.0's interpreter at V0 and V1, with upstream's test syscalls
+  `sbpfSyscallCases`, `sbpfSyscallCasesV1` and `sbpfSyscallCasesV3`
+  (recorded from solana-sbpf 0.24.0's interpreter at V0, V1 and V3, with
+  upstream's test syscalls
   registered) runs under `run (test_sys ver)` with cv_eval, and must agree with the interpreter on the
   result, the instruction count, the registers and pc before the last
   instruction, and the bytes of the stack, heap and input regions. The
@@ -17,7 +18,7 @@ Theory sbpfSyscallTest
 Ancestors
   arithmetic sbpfIsa sbpfIsaCv sbpfDiffTest cv_std
 Libs
-  cv_transLib wordsLib sbpfSyscallCases sbpfSyscallCasesV1
+  cv_transLib wordsLib sbpfSyscallCases sbpfSyscallCasesV1 sbpfSyscallCasesV3
 
 Definition test_digit_def:
   test_digit (d:num) =
@@ -213,7 +214,8 @@ Proof
   simp[Once run_test_pre_def] >> rw[] >>
   first_x_assum irule >> drule exec_syscall >> rw[] >>
   BasicProvers.every_case_tac >>
-  gvs[call_internal_def, goto_def, push_frame_def, write_reg_def, AllCaseEqs()]
+  gvs[advance_def, call_internal_def, goto_def, push_frame_def, write_reg_def,
+      AllCaseEqs()]
 QED
 
 (* The test layout: sbpfDiffTest's, with the syscalls registered *)
@@ -284,9 +286,13 @@ in
        list np ipair stack, list np ipair heap, list np ipair input_out]
 end;
 
+(* V0 execution disabled: only V3 runs (agave `syscalls/src/lib.rs:333-339`) *)
+val v0_off = “^all_off with disable_sbpf_v0_execution := T”;
+
 (* agave 4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, which is
-   off here, so every case runs again with it on and must give the same outcome *)
-fun replay ver what syscalls cases =
+   off here, so every case runs under the features `base` and again with it
+   on, and must give the same outcome *)
+fun replay ver base what syscalls cases =
   let
     val sys = sys_term syscalls
     val case_ty = type_of (case_term (hd cases))
@@ -297,8 +303,8 @@ fun replay ver what syscalls cases =
         val ns = map numSyntax.int_of_term (fst (listSyntax.dest_list (rhs (concl th))))
       in map (fn i => #name (List.nth (cases, i)) ^ tag) ns end
     val failed = List.concat (map failures
-      [("", all_off),
-       (" (direct mapping on)", “^all_off with account_data_direct_mapping := T”)])
+      [("", base),
+       (" (direct mapping on)", “^base with account_data_direct_mapping := T”)])
   in
     if null failed then
       print ("sbpfSyscallTest: " ^ Int.toString (length cases) ^ "/" ^
@@ -309,5 +315,6 @@ fun replay ver what syscalls cases =
                   String.concatWith ", " (List.take (failed, Int.min (50, length failed))))
   end;
 
-val () = replay “V0” "" sbpfSyscallCases.syscalls sbpfSyscallCases.cases;
-val () = replay “V1” " at V1" sbpfSyscallCasesV1.syscalls sbpfSyscallCasesV1.cases;
+val () = replay “V0” all_off "" sbpfSyscallCases.syscalls sbpfSyscallCases.cases;
+val () = replay “V1” all_off " at V1" sbpfSyscallCasesV1.syscalls sbpfSyscallCasesV1.cases;
+val () = replay “V3” v0_off " at V3" sbpfSyscallCasesV3.syscalls sbpfSyscallCasesV3.cases;

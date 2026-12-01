@@ -1,5 +1,5 @@
 (* Replays one version's recorded interpreter outcomes with cv_eval, for
-   `sbpfDiffCvTest` (V0) and `sbpfDiffCvTestV1`. A difference in the result,
+   `sbpfDiffCvTest` (V0), `sbpfDiffCvTestV1` and `sbpfDiffCvTestV3`. A difference in the result,
    instruction count, registers, PC or modified bytes fails the build.
    SIMD-0460 cases use their own recorded outcomes. *)
 structure sbpfDiffReplay =
@@ -76,15 +76,17 @@ fun report what cases failed =
                 Int.toString (length cases) ^ " cases" ^ what ^ " disagree: " ^
                 String.concatWith ", " (List.take (failed, Int.min (50, length failed))));
 
-val vasa_on = “^all_off with virtual_address_space_adjustments := T”;
+(* V0 execution disabled: only V3 runs (agave `syscalls/src/lib.rs:333-339`) *)
+val v0_off = “^all_off with disable_sbpf_v0_execution := T”;
 
-(* The cases with SIMD-0460 off, again with direct mapping on (agave 4.4.1
-   reads `account_data_direct_mapping` only under SIMD-0460, so the outcome
-   must not change), and the SIMD-0460 cases with it on *)
-fun replay ver what cases vasa_cases =
-  (report what cases (failed_cases ver F all_off cases);
+(* The cases under the features `base`, again with direct mapping on (agave
+   4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, so the
+   outcome must not change), and the SIMD-0460 cases with it on *)
+fun replay ver base what cases vasa_cases =
+  (report what cases (failed_cases ver F base cases);
    report (what ^ " with direct mapping on") cases
-     (failed_cases ver F “^all_off with account_data_direct_mapping := T” cases);
-   report (what ^ " with SIMD-0460") vasa_cases (failed_cases ver T vasa_on vasa_cases));
+     (failed_cases ver F “^base with account_data_direct_mapping := T” cases);
+   report (what ^ " with SIMD-0460") vasa_cases
+     (failed_cases ver T “^base with virtual_address_space_adjustments := T” vasa_cases));
 
 end

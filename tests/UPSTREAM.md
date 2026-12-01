@@ -1,31 +1,36 @@
-# solana-sbpf's own tests at V0 and V1
+# solana-sbpf's own tests at V0, V1 and V3
 
-These cases adapt solana-sbpf v0.24.0's `tests/execution.rs` to sBPF V0 and
-V1. The instruction tests go in the instruction case files and the 12 that
+These cases adapt solana-sbpf v0.24.0's `tests/execution.rs` to sBPF V0, V1
+and V3. The instruction tests go in the instruction case files and the 12 that
 call syscalls in the syscall case files (below). They use upstream's assembly or bytes, input and instruction budget. The
 cases are named `up_<test>` or `up_<test>_<k>` for tests with multiple
 programs. Upstream usually assembles at V4. These cases assemble and run at
-each of V0 and V1 with Agave's interpreter configuration and a 32 KiB heap,
-and record the resulting interpreter outcome, so each ported case appears
-once per version: in `sbpfDiffCases.sml` at V0 and `sbpfDiffCasesV1.sml` at
-V1. At V0 the assembler emits upstream's `add64 r10, imm` as `or64 r0, 0`; at
-V1 it is the instruction that moves the frame pointer. Adaptation (c) keeps
+each of V0, V1 and V3 with Agave's interpreter configuration and a 32 KiB
+heap, and record the resulting interpreter outcome, so each ported case
+appears once per version: in `sbpfDiffCases.sml` at V0, `sbpfDiffCasesV1.sml`
+at V1 and `sbpfDiffCasesV3.sml` at V3. At V0 and V3 the assembler emits
+upstream's `add64 r10, imm` as `or64 r0, 0`; at V1 it is the instruction that
+moves the frame pointer. At V3 the assembler encodes a `call` to a label as a
+relative call and a `syscall` as a static one. Adaptation (c) keeps
 the program of a loop over versions that runs at the version recorded.
 Adaptation (d) uses Agave's configuration.
 
-The 12 upstream tests that call syscalls are in `sbpfSyscallCases.sml` (V0)
-and `sbpfSyscallCasesV1.sml` (V1). `sbpfSyscallTest` runs them with the five
+The 12 upstream tests that call syscalls are in `sbpfSyscallCases.sml` (V0),
+`sbpfSyscallCasesV1.sml` (V1) and `sbpfSyscallCasesV3.sml` (V3). `sbpfSyscallTest` runs them with the five
 reference test syscalls from solana-sbpf's `test_utils/src/syscalls.rs`. The
 recorder registers all five under Agave's configuration and initializes r2 to
-zero. `sbpfDiffCasesVasa.sml` and `sbpfDiffCasesV1Vasa.sml` record the same
+zero. At V1, `test_stack2` and `test_string_stack` fail with an access
+violation before their first syscall: upstream's program doesn't move r10,
+which V1 starts at the top of the stack. `sbpfDiffCasesVasa.sml`,
+`sbpfDiffCasesV1Vasa.sml` and `sbpfDiffCasesV3Vasa.sml` record the same
 instruction programs with SIMD-0460 enabled. The replay also runs every plain
 instruction case again with direct mapping on, which must give the same
 outcome. This repository contains the
 recorded outcomes and their HOL4 replay. Reproducing the observations
 requires a recorder.
 
-Verifier rejections below are V0's; V1 accepts the same 91 opcodes
-(`sbpfVersionTest`).
+Verifier rejections below are V0's; V1 accepts the same 91 opcodes, and V3
+those and the 22 `jmp32` ones (`sbpfVersionTest`).
 
 | upstream test | status | cases | adaptation or reason |
 |---|---|---|---|
@@ -73,7 +78,7 @@ Verifier rejections below are V0's; V1 accepts the same 91 opcodes
 | `test_early_exit` | ported | `up_test_early_exit` | (c) the V0 program of the V0/V4 loop |
 | `test_exit_to_nothing_is_capped` | out of scope | | its `entrypoint:` label is at pc 1; cases start at slot 0 |
 | `test_ja` | ported | `up_test_ja` |  |
-| `test_conditional_jumps` | ported | `up_test_conditional_jumps_1`..`_52` | partial: `from_text_bytes` moved from V3 to V0; the `BPF_JMP64` imm/reg programs only, the 52 `BPF_JMP32` ones are V3+ (V0 verifier: `UnknownOpCode`) |
+| `test_conditional_jumps` | ported | `up_test_conditional_jumps_1`..`_52` | `from_text_bytes` moved from V3 to each version; the 52 `BPF_JMP32` programs only at V3, as `up_test_conditional_jumps32_1`..`_52` (V0 and V1 verifier: `UnknownOpCode`) |
 | `test_stack1` | ported | `up_test_stack1` |  |
 | `test_stack2` | ported | `up_test_stack2` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
 | `test_string_stack` | ported | `up_test_string_stack` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
@@ -148,11 +153,12 @@ Verifier rejections below are V0's; V1 accepts the same 91 opcodes
 | `test_div` | ported | `up_test_div_1`..`_7` | (d) upstream: V0 only |
 | `test_mod` | ported | `up_test_mod_1`..`_5` | (d) upstream: V0 only |
 | `test_symbol_relocation` | ported | `up_test_symbol_relocation` | (c) the V0 program of the V0/V3 loop; under `run` (`sbpfSyscallTest`) |
-| `test_stack_gaps` | ported | `up_test_stack_gaps` | (c) the V0 program; the V3..=V4 one is out |
+| `test_stack_gaps` | ported | `up_test_stack_gaps`, `up_test_stack_gaps_v3` | (c) the V0 program, and at V3 also the V3..=V4 one |
 | `test_direct_stores` | ported | `up_test_direct_stores` | (d) upstream: address translation off and on; on here, so the two runs are one case |
 
 The table covers 121 upstream tests. Of these, 97 are represented here,
-one in part. The adaptations contribute 245 instruction cases and 12
-syscall cases to each version's full corpora, which hold 5,907 instruction
-cases per V0 file, 5,929 per V1 file and 80 syscall cases per version (see
-the [README](../README.md)).
+one in part at V0 and V1.
+The adaptations contribute 245 instruction cases at V0 and V1, 298 at V3,
+and 12 syscall cases to each version's full corpora, which hold 5,907
+instruction cases per V0 file, 5,929 per V1 file, 6,366 per V3 file and 80
+syscall cases per version (see the [README](../README.md)).
