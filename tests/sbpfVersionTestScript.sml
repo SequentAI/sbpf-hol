@@ -21,7 +21,8 @@ Theory sbpfVersionTest
 Ancestors
   sbpfIsa sbpfIsaCv cv_std
 Libs
-  cv_transLib wordsLib sbpfVersionTable sbpfDiffCases sbpfDiffCasesV1 sbpfDiffCasesV3
+  cv_transLib wordsLib sbpfFeatures sbpfVersionTable sbpfDiffCases sbpfDiffCasesV1 sbpfDiffCasesV2
+  sbpfDiffCasesV3
 
 (* The positions of the probes on which `decode` and the verifier disagree *)
 Definition slot_failures_def:
@@ -47,6 +48,7 @@ fun w64 s = wordsSyntax.mk_wordi (Arbnum.fromString s, 64);
 (* The recorded instruction cases of each version *)
 fun case_texts "V0" = map #text sbpfDiffCases.cases
   | case_texts "V1" = map #text sbpfDiffCasesV1.cases
+  | case_texts "V2" = map #text sbpfDiffCasesV2.cases
   | case_texts "V3" = map #text sbpfDiffCasesV3.cases
   | case_texts v = raise Fail ("sbpfVersionTest: no cases for " ^ v);
 
@@ -67,12 +69,6 @@ val flag_names =
 
 fun sorted xs = Listsort.sort String.compare xs;
 
-(* Every feature off *)
-val all_off =
-  let val ctor = hd (TypeBase.constructors_of “:features”)
-      val n = length (fst (strip_fun (type_of ctor)))
-  in list_mk_comb (ctor, List.tabulate (n, K F)) end;
-
 fun check_flags version flags =
   let
     val () =
@@ -87,7 +83,7 @@ fun check_row ({version, flags, opcodes, slots} : sbpfVersionTable.version_row) 
   let
     val flags_th = check_flags version flags
     val ver = Parse.Term [QUOTE version]
-    val executed = aconv (rhs (concl (EVAL “supported ^ver ^all_off”))) T
+    val executed = aconv (rhs (concl (EVAL “supported ^ver ^(sbpfFeatures.all_off)”))) T
   in
     if not executed then
       if null opcodes andalso null slots then
@@ -161,6 +157,7 @@ Theorem opcodes_V0 = opcodes_th "V0"
 Theorem flags_V1 = checked_th "V1" #2
 Theorem opcodes_V1 = opcodes_th "V1"
 Theorem flags_V2 = checked_th "V2" #2
+Theorem opcodes_V2 = opcodes_th "V2"
 Theorem flags_V3 = checked_th "V3" #2
 Theorem opcodes_V3 = opcodes_th "V3"
 Theorem flags_V4 = checked_th "V4" #2

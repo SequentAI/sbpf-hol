@@ -1,10 +1,10 @@
 (*
   Differential tests of `run`, the syscall-aware runner: every case in
-  `sbpfSyscallCases`, `sbpfSyscallCasesV1` and `sbpfSyscallCasesV3`
-  (recorded from solana-sbpf 0.24.0's interpreter at V0, V1 and V3, with
-  upstream's test syscalls
-  registered) runs under `run (test_sys ver)` with cv_eval, and must agree with the interpreter on the
-  result, the instruction count, the registers and pc before the last
+  `sbpfSyscallCases`, `sbpfSyscallCasesV1`, `sbpfSyscallCasesV2` and
+  `sbpfSyscallCasesV3` (recorded from solana-sbpf 0.24.0's interpreter at
+  V0, V1, V2 and V3, with upstream's test syscalls registered) runs under
+  `run (test_sys ver)` with cv_eval, and must agree with the interpreter on
+  the result, the instruction count, the registers and pc before the last
   instruction, and the bytes of the stack, heap and input regions. The
   build fails, naming the cases, if any disagree.
 
@@ -18,7 +18,8 @@ Theory sbpfSyscallTest
 Ancestors
   arithmetic sbpfIsa sbpfIsaCv sbpfDiffTest cv_std
 Libs
-  cv_transLib wordsLib sbpfSyscallCases sbpfSyscallCasesV1 sbpfSyscallCasesV3
+  cv_transLib wordsLib sbpfFeatures sbpfSyscallCases sbpfSyscallCasesV1 sbpfSyscallCasesV2
+  sbpfSyscallCasesV3
 
 Definition test_digit_def:
   test_digit (d:num) =
@@ -79,6 +80,7 @@ Definition test_ebpf_error_str_def:
     | ExecutionOverrun =>
         "attempted to execute past the end of the text segment at BPF instruction"
     | DivideByZero => "divide by zero at BPF instruction"
+    | DivideOverflow => "division overflow at BPF instruction"
     | UnsupportedInstruction => "unsupported BPF instruction"
     | CallDepthExceeded => "exceeded max BPF to BPF call depth"
     | CallOutsideTextSegment => "callx attempted to call outside of the text segment"
@@ -256,12 +258,6 @@ End
 
 val () = cv_auto_trans sys_failures_def;
 
-(* Every feature off: V0 to V3 run, SIMD-0460 and direct mapping are off. *)
-val all_off =
-  let val ctor = hd (TypeBase.constructors_of “:features”)
-      val n = length (fst (strip_fun (type_of ctor)))
-  in list_mk_comb (ctor, List.tabulate (n, K F)) end;
-
 local
   fun num s = numSyntax.mk_numeral (Arbnum.fromString s)
   fun w64 s = wordsSyntax.mk_wordi (Arbnum.fromString s, 64)
@@ -285,9 +281,6 @@ in
         | SOME rs => optionSyntax.mk_some (list “:word64” w64 rs)),
        list np ipair stack, list np ipair heap, list np ipair input_out]
 end;
-
-(* V0 execution disabled: only V3 runs (agave `syscalls/src/lib.rs:333-339`) *)
-val v0_off = “^all_off with disable_sbpf_v0_execution := T”;
 
 (* agave 4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, which is
    off here, so every case runs under the features `base` and again with it
@@ -315,6 +308,9 @@ fun replay ver base what syscalls cases =
                   String.concatWith ", " (List.take (failed, Int.min (50, length failed))))
   end;
 
+open sbpfFeatures;
+
 val () = replay “V0” all_off "" sbpfSyscallCases.syscalls sbpfSyscallCases.cases;
 val () = replay “V1” all_off " at V1" sbpfSyscallCasesV1.syscalls sbpfSyscallCasesV1.cases;
+val () = replay “V2” all_off " at V2" sbpfSyscallCasesV2.syscalls sbpfSyscallCasesV2.cases;
 val () = replay “V3” v0_off " at V3" sbpfSyscallCasesV3.syscalls sbpfSyscallCasesV3.cases;
