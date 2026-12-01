@@ -1,11 +1,15 @@
 (* Replays one version's recorded interpreter outcomes with cv_eval, for
-   `sbpfDiffCvTest` (V0), `sbpfDiffCvTestV1` and `sbpfDiffCvTestV3`. A difference in the result,
-   instruction count, registers, PC or modified bytes fails the build.
-   SIMD-0460 cases use their own recorded outcomes. *)
+   `sbpfDiffCvTest` (V0), `sbpfDiffCvTestV1`, `sbpfDiffCvTestV2` and
+   `sbpfDiffCvTestV3`. A difference in the result, instruction count,
+   registers, PC or modified bytes fails the build. SIMD-0460 cases use
+   their own recorded outcomes. *)
 structure sbpfDiffReplay =
 struct
 
 open HolKernel boolLib bossLib wordsLib cv_transLib sbpfDiffTestTheory
+
+val all_off = sbpfFeatures.all_off;
+val v0_off = sbpfFeatures.v0_off;
 
 (* A recorded case, as each version's `sbpfDiffCases` file declares it *)
 type test_case =
@@ -13,12 +17,6 @@ type test_case =
    input : int list, budget : int, result : string, count : int,
    regs : string list option, stack : (int * int) list,
    heap : (int * int) list, input_out : (int * int) list}
-
-(* Every feature off: V0 to V3 run, SIMD-0460 and direct mapping are off. *)
-val all_off =
-  let val ctor = hd (TypeBase.constructors_of “:features”)
-      val n = length (fst (strip_fun (type_of ctor)))
-  in list_mk_comb (ctor, List.tabulate (n, K F)) end;
 
 local
   fun num s = numSyntax.mk_numeral (Arbnum.fromString s)
@@ -75,9 +73,6 @@ fun report what cases failed =
     raise Fail ("sbpfDiffCvTest: " ^ Int.toString (length failed) ^ " of " ^
                 Int.toString (length cases) ^ " cases" ^ what ^ " disagree: " ^
                 String.concatWith ", " (List.take (failed, Int.min (50, length failed))));
-
-(* V0 execution disabled: only V3 runs (agave `syscalls/src/lib.rs:333-339`) *)
-val v0_off = “^all_off with disable_sbpf_v0_execution := T”;
 
 (* The cases under the features `base`, again with direct mapping on (agave
    4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, so the

@@ -3,9 +3,9 @@
 
   Reference: solana-sbpf 0.24.0 (a275924d) `src/interpreter.rs`, `src/ebpf.rs`,
   `src/memory_region.rs`, `src/vm.rs`, under the `Config` agave v4.4.1
-  (5bb30402) builds in `syscalls/src/lib.rs:313-358`. sBPF V0, V1 and V3
-  are implemented. Every other version, and every feature regime the model
-  does not implement, gives `Unsupported`.
+  (5bb30402) builds in `syscalls/src/lib.rs:313-358`. sBPF V0, V1, V2 and
+  V3 are implemented. V4, and every feature regime the model does not
+  implement, gives `Unsupported`.
 
   `exec` runs instructions until the program exits, fails or reaches a
   syscall; `run` also performs syscalls through the environment parameter
@@ -158,11 +158,11 @@ End
    maps the account's own data (`direct` regions). agave enables V0 to V3
    unless `disable_sbpf_v0_execution` holds without
    `reenable_sbpf_v0_execution`, and then only V3 (`syscalls/src/lib.rs:333-339`);
-   of those, V0, V1 and V3 are modelled. *)
+   all four are modelled. *)
 Definition supported_def:
   supported ver feat ⇔
     ver = V3 ∨
-    (ver = V0 ∨ ver = V1) ∧
+    (ver = V0 ∨ ver = V1 ∨ ver = V2) ∧
     (¬feat.disable_sbpf_v0_execution ∨ feat.reenable_sbpf_v0_execution)
 End
 
@@ -209,6 +209,12 @@ Datatype:
   cond = Jeq | Jgt | Jge | Jset | Jne | Jsgt | Jsge | Jlt | Jle | Jslt | Jsle
 End
 
+(* The product, quotient and remainder operations of `enable_pqr`
+   (`ebpf.rs:160-176`) *)
+Datatype:
+  pqr = Uhmul | Udiv | Urem | Lmul | Shmul | Sdiv | Srem
+End
+
 (* An immediate is kept sign-extended to 64 bits, as sbpf's `insn.imm: i64`. *)
 Datatype:
   operand = Imm word64 | Reg num
@@ -219,7 +225,13 @@ End
    a failed access names its region even on the stack
    (`memory_region.rs:1009`). `Jmp32` compares the low 32 bits
    (`enable_jmp32`). `StaticCall src imm` is `call imm` under
-   `static_syscalls`, with its source register field. *)
+   `static_syscalls`, with its source register field. The V2 forms:
+   `Alu32x` is a 32-bit ALU operation under
+   `explicit_sign_extension_of_results`, `Rsub32`/`Rsub64` the `sub imm` of
+   `swap_sub_reg_imm_operands` (`Rsub32` zero-extends its result: V2, the one
+   version that swaps, has `explicit_sign_extension_of_results`), `Hor64` the
+   `hor64` of `disable_lddw`, and
+   `Pqr32`/`Pqr64` the `enable_pqr` class. *)
 Datatype:
   inst = Alu32 alu num operand
        | Alu64 alu num operand
@@ -239,6 +251,12 @@ Datatype:
        | StF num num word64 operand
        | Jmp32 cond num operand word64
        | StaticCall num word64
+       | Alu32x alu num operand
+       | Rsub32 num word64
+       | Rsub64 num word64
+       | Hor64 num word64
+       | Pqr32 pqr num operand
+       | Pqr64 pqr num operand
 End
 
 (* The fields of an instruction slot, as `ebpf::get_insn_unchecked`. *)
@@ -282,19 +300,49 @@ Definition cond_of_def:
     if n = 13 then SOME Jsle else NONE
 End
 
-(* Opcodes of V0, V1 and V3, as the interpreter's match arms for them
-   (`interpreter.rs`): V1 changes no opcode, and V3 adds the 22 `jmp32`
+(* The operation field of a `BPF_PQR` opcode, its top three bits *)
+Definition pqr_of_def:
+  pqr_of (n:num) =
+    if n = 1 then SOME Uhmul else if n = 2 then SOME Udiv else
+    if n = 3 then SOME Urem else if n = 4 then SOME Lmul else
+    if n = 5 then SOME Shmul else if n = 6 then SOME Sdiv else
+    if n = 7 then SOME Srem else NONE
+End
+
+(* The memory opcodes of `move_memory_instruction_classes` (`ebpf.rs:240-262`):
+   loads in the 32-bit ALU class, stores in the 64-bit one *)
+Definition moved_load_def:
+  moved_load = [0x2c; 0x3c; 0x8c; 0x9c] : num list
+End
+
+Definition moved_store_def:
+  moved_store = [0x27; 0x37; 0x87; 0x97; 0x2f; 0x3f; 0x8f; 0x9f] : num list
+End
+
+(* Opcodes of V0 to V3, as the interpreter's match arms for them
+   (`interpreter.rs`): V1 changes no opcode; V2 drops `lddw`, `neg`, `le`,
+   the 32- and 64-bit `mul`, `div` and `mod` and the memory classes, and
+   adds `hor64`, the moved memory opcodes and the PQR class (there is no
+   32-bit `uhmul` or `shmul`, `ebpf.rs:320-334`); V3 adds the 22 `jmp32`
    ones (`:489-511`). *)
 Definition known_opcode_def:
   known_opcode ver opc ⇔
-    (ver = V0 ∨ ver = V1 ∨ ver = V3) ∧
-    (opc = 0x18 ∨
-     MEM opc [0x61; 0x69; 0x71; 0x79; 0x62; 0x6a; 0x72; 0x7a;
-              0x63; 0x6b; 0x73; 0x7b; 0x84; 0x87; 0xd4; 0xdc;
-              0x05; 0x85; 0x8d; 0x95] ∨
-     ((opc MOD 8 = 4 ∨ opc MOD 8 = 7) ∧ IS_SOME (alu_of (opc DIV 16))) ∨
+    (ver = V0 ∨ ver = V1 ∨ ver = V2 ∨ ver = V3) ∧
+    ((¬disable_lddw ver ∧ opc = 0x18) ∨
+     (¬move_memory_instruction_classes ver ∧
+      MEM opc [0x61; 0x69; 0x71; 0x79; 0x62; 0x6a; 0x72; 0x7a;
+               0x63; 0x6b; 0x73; 0x7b]) ∨
+     (¬disable_neg ver ∧ MEM opc [0x84; 0x87]) ∨
+     (¬disable_le ver ∧ opc = 0xd4) ∨
+     MEM opc [0xdc; 0x05; 0x85; 0x8d; 0x95] ∨
+     ((opc MOD 8 = 4 ∨ opc MOD 8 = 7) ∧ IS_SOME (alu_of (opc DIV 16)) ∧
+      ¬(enable_pqr ver ∧ MEM (opc DIV 16) [2; 3; 9])) ∨
      (opc MOD 8 = 5 ∧ IS_SOME (cond_of (opc DIV 16))) ∨
-     (enable_jmp32 ver ∧ opc MOD 8 = 6 ∧ IS_SOME (cond_of (opc DIV 16))))
+     (enable_jmp32 ver ∧ opc MOD 8 = 6 ∧ IS_SOME (cond_of (opc DIV 16))) ∨
+     (move_memory_instruction_classes ver ∧ MEM opc (moved_load ++ moved_store)) ∨
+     (disable_lddw ver ∧ opc = 0xf7) ∨
+     (enable_pqr ver ∧ opc MOD 8 = 6 ∧ IS_SOME (pqr_of (opc DIV 32)) ∧
+      (opc DIV 16 MOD 2 = 0 ⇒ opc DIV 32 ≠ 1 ∧ opc DIV 32 ≠ 5)))
 End
 
 Definition size_of_def:
@@ -312,22 +360,34 @@ End
    does not have and on every slot the verifier's per-instruction checks
    reject (sbpf `verifier.rs:172-220, 228-416`): registers, nonzero division
    immediates, shift ranges, `le`/`be` widths, `callx` registers (the
-   destination register under `callx_uses_dst_reg`, else the immediate),
-   `lddw`'s second slot, and under `manual_stack_frame_bump` the 64-byte
-   alignment of `add64 r10, imm` (`:184, 295-297`), the one write to r10 it
-   allows. The verifier accepts `call imm` with any source register up to
-   10 (`:407`). Jump targets are the verifier's whole-program check and are
-   not checked here. *)
+   source register under `callx_uses_src_reg`, the destination register
+   under `callx_uses_dst_reg`, else the immediate), `lddw`'s second slot,
+   and under `manual_stack_frame_bump` the 64-byte alignment of
+   `add64 r10, imm` (`:184, 295-297`), the one write to r10 it allows. The
+   verifier accepts `call imm` with any source register up to 10 (`:407`).
+   Jump targets are the verifier's whole-program check and are not checked
+   here. Under `explicit_sign_extension_of_results` the 32-bit `add` and
+   `sub` and the register `mov32` are `Alu32x` (V2, the one version with it,
+   has no `mul32`); the immediate `mov32` zero-extends at every version and
+   stays `Alu32` (`interpreter.rs:314-319`).
+   The 64-bit `uhmul`, `udiv` and `urem` zero-extend their immediate
+   (`:191, 203, 217`). *)
 Definition decode_def:
   decode ver (w:word64) (next:word64 option) =
     let opc = slot_opc w; dst = slot_dst w; src = slot_src w;
         off = slot_off w; imm = slot_imm w;
-        store = MEM opc [0x62; 0x6a; 0x72; 0x7a; 0x63; 0x6b; 0x73; 0x7b];
+        store = MEM opc (if move_memory_instruction_classes ver then moved_store
+                         else [0x62; 0x6a; 0x72; 0x7a; 0x63; 0x6b; 0x73; 0x7b]);
         bump = (manual_stack_frame_bump ver ∧ opc = 0x07 ∧ dst = 10) in
     if ¬known_opcode ver opc then NONE else
     if 10 < src ∨ (9 < dst ∧ ¬(store ∧ dst = 10) ∧ ¬bump) then NONE else
     if bump ∧ imm && 63w ≠ 0w then NONE else
-    if opc = 0x18 then
+    if move_memory_instruction_classes ver ∧ MEM opc (moved_load ++ moved_store) then
+      (let n = if opc DIV 16 = 2 then 1 else if opc DIV 16 = 3 then 2
+               else if opc DIV 16 = 8 then 4 else 8 in
+       if MEM opc moved_load then SOME (LdxF n dst src off)
+       else SOME (StF n dst off (if opc DIV 8 MOD 2 = 0 then Imm imm else Reg src)))
+    else if opc = 0x18 then
       (case next of
        | SOME w2 =>
            if slot_opc w2 = 0 then
@@ -341,11 +401,13 @@ Definition decode_def:
       (if MEM imm [16w; 32w; 64w] then
          SOME (if opc = 0xd4 then Le (w2n imm) dst else Be (w2n imm) dst)
        else NONE)
+    else if opc = 0xf7 then SOME (Hor64 dst imm)
     else if opc = 0x05 then SOME (Ja off)
     else if opc = 0x85 then
       SOME (if static_syscalls ver then StaticCall src imm else Call (w2w imm))
     else if opc = 0x8d then
-      (if callx_uses_dst_reg ver then SOME (Callx dst)
+      (if callx_uses_src_reg ver then (if src < 10 then SOME (Callx src) else NONE)
+       else if callx_uses_dst_reg ver then SOME (Callx dst)
        else if w2n imm < 10 then SOME (Callx (w2n imm)) else NONE)
     else if opc = 0x95 then SOME Exit
     else if opc MOD 8 = 1 then
@@ -355,6 +417,17 @@ Definition decode_def:
       (let s = if opc MOD 8 = 2 then Imm imm else Reg src in
        SOME (if manual_stack_frame_bump ver then StF (size_of opc) dst off s
              else St (size_of opc) dst off s))
+    else if enable_pqr ver ∧ opc MOD 8 = 6 then
+      (case pqr_of (opc DIV 32) of
+       | NONE => NONE
+       | SOME p =>
+           let is_imm = (opc DIV 8 MOD 2 = 0);
+               is64 = (opc DIV 16 MOD 2 = 1) in
+           if is_imm ∧ MEM p [Udiv; Urem; Sdiv; Srem] ∧ imm = 0w then NONE else
+           let s = if ¬is_imm then Reg src
+                   else if is64 ∧ MEM p [Uhmul; Udiv; Urem] then Imm (w2w (w2w imm : word32))
+                   else Imm imm in
+           SOME (if is64 then Pqr64 p dst s else Pqr32 p dst s))
     else if opc MOD 8 = 5 ∨ opc MOD 8 = 6 then
       (case cond_of (opc DIV 16) of
        | NONE => NONE
@@ -370,7 +443,12 @@ Definition decode_def:
           if is_imm ∧ (op = Div ∨ op = Mod) ∧ imm = 0w then NONE else
           if is_imm ∧ MEM op [Lsh; Rsh; Arsh] ∧ ¬shift_ok bits imm then NONE else
           let s = if is_imm then Imm imm else Reg src in
-          SOME (if bits = 32 then Alu32 op dst s else Alu64 op dst s)
+          if is_imm ∧ op = Sub ∧ swap_sub_reg_imm_operands ver then
+            SOME (if bits = 32 then Rsub32 dst imm else Rsub64 dst imm)
+          else if bits = 32 ∧ explicit_sign_extension_of_results ver ∧
+                  (op = Add ∨ op = Sub ∨ op = Mov ∧ ¬is_imm) then
+            SOME (Alu32x op dst s)
+          else SOME (if bits = 32 then Alu32 op dst s else Alu64 op dst s)
 End
 
 (* ------------------------------------------------------------------------
@@ -421,6 +499,7 @@ Datatype:
   ebpf_error = ExceededMaxInstructions
              | ExecutionOverrun
              | DivideByZero
+             | DivideOverflow
              | UnsupportedInstruction
              | CallDepthExceeded
              | CallOutsideTextSegment
@@ -621,6 +700,18 @@ Definition alu32_def:
     | Mov => SOME (w2w b)
 End
 
+(* `Alu32x`: the 32-bit add and sub zero-extend their result under
+   `explicit_sign_extension_of_results` (`sign_extension`, `:168-178`), and
+   the register `mov32` sign-extends its source (`:315-319`). *)
+Definition alu32x_def:
+  alu32x op (a:word32) (b:word32) : word64 option =
+    case op of
+    | Add => SOME (w2w (a + b))
+    | Sub => SOME (w2w (a - b))
+    | Mov => SOME (sw2sw b)
+    | _ => alu32 op a b
+End
+
 Definition alu64_def:
   alu64 op (a:word64) (b:word64) : word64 option =
     case op of
@@ -636,6 +727,43 @@ Definition alu64_def:
     | Rsh => SOME (a >>> (w2n b MOD 64))
     | Arsh => SOME (a >> (w2n b MOD 64))
     | Mov => SOME b
+End
+
+(* The PQR class (`interpreter.rs:415-488`). Signed division and remainder
+   round toward zero; they fail on a zero divisor and on the minimum value
+   divided by -1. There is no 32-bit `uhmul` or `shmul` (`ebpf.rs:320-334`),
+   which `decode` never gives. *)
+Definition pqr32_def:
+  pqr32 op (a:word32) (b:word32) : word64 + ebpf_error =
+    case op of
+    | Lmul => INL (w2w (a * b))
+    | Udiv => if b = 0w then INR DivideByZero else INL (w2w (word_div a b))
+    | Urem => if b = 0w then INR DivideByZero else INL (w2w (word_mod a b))
+    | Sdiv => if b = 0w then INR DivideByZero
+              else if a = INT_MINw ∧ b = -1w then INR DivideOverflow
+              else INL (w2w (word_quot a b))
+    | Srem => if b = 0w then INR DivideByZero
+              else if a = INT_MINw ∧ b = -1w then INR DivideOverflow
+              else INL (w2w (word_rem a b))
+    | _ => INR UnsupportedInstruction
+End
+
+(* `uhmul` and `shmul` give the high 64 bits of the 128-bit product,
+   unsigned and signed, as the interpreter computes them in `u128`/`i128`. *)
+Definition pqr64_def:
+  pqr64 op (a:word64) (b:word64) : word64 + ebpf_error =
+    case op of
+    | Lmul => INL (a * b)
+    | Uhmul => INL (w2w ((w2w a * w2w b : 128 word) >>> 64))
+    | Shmul => INL (w2w ((sw2sw a * sw2sw b : 128 word) >> 64))
+    | Udiv => if b = 0w then INR DivideByZero else INL (word_div a b)
+    | Urem => if b = 0w then INR DivideByZero else INL (word_mod a b)
+    | Sdiv => if b = 0w then INR DivideByZero
+              else if a = INT_MINw ∧ b = -1w then INR DivideOverflow
+              else INL (word_quot a b)
+    | Srem => if b = 0w then INR DivideByZero
+              else if a = INT_MINw ∧ b = -1w then INR DivideOverflow
+              else INL (word_rem a b)
 End
 
 (* The low `n` bytes of `v`, least significant first *)
@@ -673,21 +801,11 @@ Definition cond_holds_def:
 End
 
 (* The `jmp32` conditions (`interpreter.rs:489-511`): on the low 32 bits,
-   signed as i32 *)
+   signed as i32. Sign extension keeps both orders, equality and whether
+   `&&` is zero, so these are the 64-bit conditions on the extended words. *)
 Definition cond_holds32_def:
   cond_holds32 c (a:word32) (b:word32) ⇔
-    case c of
-    | Jeq => a = b
-    | Jne => a ≠ b
-    | Jgt => a >+ b
-    | Jge => a >=+ b
-    | Jlt => a <+ b
-    | Jle => a <=+ b
-    | Jset => a && b ≠ 0w
-    | Jsgt => a > b
-    | Jsge => a >= b
-    | Jslt => a < b
-    | Jsle => a <= b
+    cond_holds c (sw2sw a) (sw2sw b)
 End
 
 Definition operand_val_def:
@@ -759,6 +877,22 @@ Definition exec_inst_def:
         (case alu64 op (read_reg d st) (operand_val s st) of
          | NONE => Stop (Failed DivideByZero)
          | SOME v => advance (write_reg d v st))
+    | Alu32x op d s =>
+        (case alu32x op (w2w (read_reg d st)) (w2w (operand_val s st)) of
+         | NONE => Stop (Failed DivideByZero)
+         | SOME v => advance (write_reg d v st))
+    | Rsub32 d v =>
+        advance (write_reg d (w2w ((w2w v : word32) - w2w (read_reg d st))) st)
+    | Rsub64 d v => advance (write_reg d (v - read_reg d st) st)
+    | Hor64 d v => advance (write_reg d (read_reg d st || (v << 32)) st)
+    | Pqr32 op d s =>
+        (case pqr32 op (w2w (read_reg d st)) (w2w (operand_val s st)) of
+         | INR e => Stop (Failed e)
+         | INL v => advance (write_reg d v st))
+    | Pqr64 op d s =>
+        (case pqr64 op (read_reg d st) (operand_val s st) of
+         | INR e => Stop (Failed e)
+         | INL v => advance (write_reg d v st))
     | Neg32 d => advance (write_reg d (w2w (-(w2w (read_reg d st) : word32))) st)
     | Neg64 d => advance (write_reg d (-(read_reg d st)) st)
     | Le w d => advance (write_reg d (byteswap F w (read_reg d st)) st)
