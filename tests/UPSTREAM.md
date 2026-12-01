@@ -18,7 +18,9 @@ and `sbpfSyscallCasesV1.sml` (V1). `sbpfSyscallTest` runs them with the five
 reference test syscalls from solana-sbpf's `test_utils/src/syscalls.rs`. The
 recorder registers all five under Agave's configuration and initializes r2 to
 zero. `sbpfDiffCasesVasa.sml` and `sbpfDiffCasesV1Vasa.sml` record the same
-instruction programs with SIMD-0460 enabled. This repository contains the
+instruction programs with SIMD-0460 enabled. The replay also runs every plain
+instruction case again with direct mapping on, which must give the same
+outcome. This repository contains the
 recorded outcomes and their HOL4 replay. Reproducing the observations
 requires a recorder.
 

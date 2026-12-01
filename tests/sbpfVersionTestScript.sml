@@ -51,8 +51,25 @@ fun text_opcodes [] = []
       let val opc = Arbnum.toInt (Arbnum.mod (Arbnum.fromString w, Arbnum.fromInt 256))
       in opc :: text_opcodes (if opc = 0x18 andalso not (null ws) then tl ws else ws) end;
 
+(* The model's per-version flags; a row must give each exactly once *)
+val flag_names =
+  ["manual_stack_frame_bump", "stack_frame_gaps", "enable_pqr",
+   "explicit_sign_extension_of_results", "swap_sub_reg_imm_operands",
+   "disable_neg", "callx_uses_src_reg", "disable_lddw", "disable_le",
+   "move_memory_instruction_classes", "static_syscalls",
+   "enable_stricter_elf_headers", "enable_lower_rodata_vaddr", "enable_jmp32",
+   "callx_uses_dst_reg"];
+
+fun sorted xs = Listsort.sort String.compare xs;
+
 fun check_row ({version, flags, opcodes, slots} : sbpfVersionTable.version_row) =
   let
+    val () =
+      if sorted (map #1 flags) = sorted flag_names then () else
+      raise Fail ("sbpfVersionTest: " ^ version ^ ": the row's flags are not the model's 15")
+    val () =
+      if null slots then raise Fail ("sbpfVersionTest: " ^ version ^ ": no probe slots")
+      else ()
     val ver = Parse.Term [QUOTE version]
     fun flag (name, b) =
       let val t = mk_comb (Parse.Term [QUOTE name], ver) in if b then t else mk_neg t end

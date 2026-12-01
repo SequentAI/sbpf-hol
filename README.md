@@ -14,6 +14,10 @@ returns `Unsupported`.
 | V3 | `Unsupported` | | | |
 | V4 | `Unsupported` | | | |
 
+Each version's plain instruction cases also run a second time with direct
+mapping on, which must not change their outcome: Agave reads
+`account_data_direct_mapping` only under SIMD-0460.
+
 V1 differs from V0 only in the stack: a program moves its own frame pointer
 with `add64 r10, imm` (a multiple of 64), calls don't move it, and frames have
 no gaps. `sbpfVersionTest` checks each executed version against
