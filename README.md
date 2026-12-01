@@ -38,8 +38,10 @@ V2 has V1's stack and changes the instruction set:
 - `callx` takes its target from the source register.
 
 V2's cases are the shared programs encoded for V2 (each `lddw` split into
-`mov32` and `hor64`, loads and stores at their new opcodes), except those
-that use a removed instruction, plus cases of its own.
+`mov32` and `hor64`, loads and stores at their new opcodes, `callx`'s
+register in the source field), except those that use a removed instruction,
+plus cases of its own. The syscall cases' metered loops count down with
+`add64 r6, -1` at V2, where `sub64 r6, 1` computes `1 - r6`.
 
 V3 keeps V0's fixed frames, without gaps, and adds:
 - the 22 `jmp32` conditional jumps;

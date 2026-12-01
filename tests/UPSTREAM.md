@@ -22,7 +22,9 @@ instructions, so most cases appear once per version. The exceptions:
 
 At V2 the recorder splits each `lddw` into `mov32` and `hor64` (two slots,
 so jump offsets hold), and moves the loads and stores of byte programs to
-V2's opcodes; the assembler does the latter itself. At V0 and V3 the
+V2's opcodes; the assembler does the latter itself. Upstream's budget
+counts an `lddw` as one instruction, so at V2 a program's budget grows by
+one per `lddw` in it. At V0 and V3 the
 assembler emits upstream's `add64 r10, imm` as `or64 r0, 0`; at V1 and V2 it
 is the instruction that moves the frame pointer. At V3 the assembler encodes a `call` to a label as a
 relative call and a `syscall` as a static one. Adaptation (c) keeps

@@ -161,3 +161,14 @@ Theorem opcodes_V2 = opcodes_th "V2"
 Theorem flags_V3 = checked_th "V3" #2
 Theorem opcodes_V3 = opcodes_th "V3"
 Theorem flags_V4 = checked_th "V4" #2
+
+(* With V0 execution disabled only V3 runs; re-enabling it brings back V0
+   to V2 (agave `syscalls/src/lib.rs:333-339`). V4 never runs. *)
+val v0_off = sbpfFeatures.v0_off;
+val v0_back = “^v0_off with reenable_sbpf_v0_execution := T”;
+
+Theorem supported_v0_off = EQT_ELIM (EVAL
+  “¬supported V0 ^v0_off ∧ ¬supported V1 ^v0_off ∧ ¬supported V2 ^v0_off ∧
+   supported V3 ^v0_off ∧ ¬supported V4 ^v0_off ∧
+   supported V0 ^v0_back ∧ supported V1 ^v0_back ∧ supported V2 ^v0_back ∧
+   supported V3 ^v0_back ∧ ¬supported V4 ^v0_back”)
