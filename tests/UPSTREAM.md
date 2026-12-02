@@ -24,7 +24,9 @@ At V2 the recorder splits each `lddw` into `mov32` and `hor64` (two slots,
 so jump offsets hold), and moves the loads and stores of byte programs to
 V2's opcodes; the assembler does the latter itself. Upstream's budget
 counts an `lddw` as one instruction, so at V2 a program's budget grows by
-one per `lddw` in it. At V0 and V3 the
+one per `lddw` in it. For `up_test_lddw_5` the budget stays at five so
+execution stops just after `callx`, which skips the first slot of the
+split `lddw`. At V0 and V3 the
 assembler emits upstream's `add64 r10, imm` as `or64 r0, 0`; at V1 and V2 it
 is the instruction that moves the frame pointer. At V3 the assembler encodes a `call` to a label as a
 relative call and a `syscall` as a static one. Adaptation (c) keeps
@@ -164,7 +166,7 @@ and V3 those 91 and the 22 `jmp32` ones (`sbpfVersionTest`).
 | `test_err_fixed_stack_out_of_bound` | ported | `up_test_err_fixed_stack_out_of_bound` | (d) upstream: V0 only, `max_call_depth` 3 |
 | `test_execution_overrun` | ported | `up_test_execution_overrun_1`..`_3` | (d) upstream: V0 only |
 | `test_mov32_reg_truncating` | ported | `up_test_mov32_reg_truncating` | (d) upstream: V0 only |
-| `test_lddw` | ported | `up_test_lddw_1`..`_9` | (d) upstream: V0 only |
+| `test_lddw` | ported | `up_test_lddw_1`..`_9` | (d) upstream: V0 only. At V2, `up_test_lddw_6` through `up_test_lddw_8` jump to and execute `hor64`. |
 | `test_le` | ported | `up_test_le_1`..`_5` | (d) upstream: V0 only |
 | `test_neg` | ported | `up_test_neg_1`..`_4` | (d) upstream: V0 only |
 | `test_callx_imm` | ported | `up_test_callx_imm` | (d) upstream: V0 only |
