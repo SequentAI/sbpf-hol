@@ -1,9 +1,9 @@
 (*
   The sBPF instruction set.
 
-  Reference: solana-sbpf 0.24.0 (a275924d) `src/interpreter.rs`, `src/ebpf.rs`,
-  `src/memory_region.rs`, `src/vm.rs`, under the `Config` agave v4.4.1
-  (5bb30402) builds in `syscalls/src/lib.rs:313-358`. sBPF V0, V1, V2 and
+  Reference: solana-sbpf 0.27.0 (da5dbc0f) `src/interpreter.rs`, `src/ebpf.rs`,
+  `src/memory_region.rs`, `src/vm.rs`, under the `Config` agave v4.5.2
+  (cc3309b5) builds in `syscalls/src/lib.rs:340-355`. sBPF V0, V1, V2 and
   V3 are implemented. V4, and every feature regime the model does not
   implement, gives `Unsupported`.
 
@@ -25,8 +25,8 @@ Datatype:
   version = V0 | V1 | V2 | V3 | V4
 End
 
-(* The per-version flags, sbpf `program.rs:28-94`, word for word. sbpf's
-   `Reserved` version is not modelled, so `≥ V3` is V3 or V4. *)
+(* The per-version flags in sbpf `program.rs:46-110`. The model covers
+   V0 through V4 and omits the `Reserved` sentinel. *)
 Definition manual_stack_frame_bump_def:
   manual_stack_frame_bump ver ⇔ ver = V1 ∨ ver = V2
 End
@@ -87,7 +87,7 @@ Definition callx_uses_dst_reg_def:
   callx_uses_dst_reg ver ⇔ ver = V3 ∨ ver = V4
 End
 
-(* agave v4.4.1 `svm-feature-set/src/lib.rs:3-54`, field for field *)
+(* agave v4.5.2 `svm-feature-set/src/lib.rs:3-54`, field for field *)
 Datatype:
   features = <|
     move_precompile_verification_to_svm : bool;
@@ -95,9 +95,7 @@ Datatype:
     account_data_direct_mapping : bool;
     enable_bpf_loader_set_authority_checked_ix : bool;
     deplete_cu_meter_on_vm_failure : bool;
-    abort_on_invalid_curve : bool;
     blake3_syscall_enabled : bool;
-    curve25519_syscall_enabled : bool;
     disable_fees_sysvar : bool;
     disable_sbpf_v0_execution : bool;
     disable_sbpf_v0_v1_v2_deployment : bool;
@@ -115,11 +113,9 @@ Datatype:
     deprecate_legacy_vote_ixs : bool;
     simplify_alt_bn128_syscall_error_codes : bool;
     fix_alt_bn128_multiplication_input_length : bool;
-    increase_tx_account_lock_limit : bool;
     formalize_loaded_transaction_data_size : bool;
     disable_zk_elgamal_proof_program : bool;
     reenable_zk_elgamal_proof_program : bool;
-    delay_commission_updates : bool;
     raise_cpi_nesting_limit_to_8 : bool;
     increase_cpi_account_info_limit : bool;
     poseidon_enforce_padding : bool;
@@ -128,25 +124,28 @@ Datatype:
     create_account_allow_prefund : bool;
     bls_pubkey_management_in_vote_account : bool;
     enable_alt_bn128_g2_syscalls : bool;
-    commission_rate_in_basis_points : bool;
     custom_commission_collector : bool;
-    enable_bls12_381_syscall : bool;
     block_revenue_sharing : bool;
     vote_account_initialize_v2 : bool;
     direct_account_pointers_in_program_input : bool;
-    loader_v3_minimum_extend_program_size : bool;
     enable_sha512_syscall : bool;
     relax_post_exec_min_balance_check : bool;
-    define_ltds_fee_only_semantics : bool;
     relax_fee_payer_constraint : bool;
     loader_v3_set_program_data_to_elf_length : bool;
+    early_instruction_trace_overflow_detection : bool;
+    unbound_loader_v3_instruction_data : bool;
+    pass_input_metadata_in_vm_r3_r5 : bool;
+    secp256r1_syscall_enabled : bool;
+    loader_v3_allow_prefunded_programdata : bool;
+    loader_v3_remove_extend_program : bool;
+    invoke_signed_v2 : bool;
     loaderv3_programdata_size_floor : bool
   |>
 End
 
 (* The supported feature configurations. SIMD-0460 (`virtual_address_space_adjustments`)
    switches off stack gaps and aligned memory mapping (agave
-   `syscalls/src/lib.rs:347,357`) and splits the input into several regions
+   `syscalls/src/lib.rs:343,351`) and splits the input into several regions
    (`serialization.rs:150-205`); the memory regions (`find_region`,
    `mem_store`) and `stack_stride` carry that regime, so execution supports either layout. Direct
    mapping (`account_data_direct_mapping`) is read only where SIMD-0460 is on
@@ -157,7 +156,7 @@ End
    changes nothing and is ignored; with both on, an account's data region
    maps the account's own data (`direct` regions). agave enables V0 to V3
    unless `disable_sbpf_v0_execution` holds without
-   `reenable_sbpf_v0_execution`, and then only V3 (`syscalls/src/lib.rs:333-339`);
+   `reenable_sbpf_v0_execution`, and then only V3 (`syscalls/src/lib.rs:331-349`);
    all four are modelled. *)
 Definition supported_def:
   supported ver feat ⇔
@@ -177,13 +176,13 @@ QED
    Runtime constants: agave's `Config`, with sbpf's address layout
    ------------------------------------------------------------------------ *)
 
-(* agave `syscalls/src/lib.rs:344`, from the compute budget's default
+(* agave `syscalls/src/lib.rs:341`, from the compute budget's default
    (`program-runtime/src/execution_budget.rs`, MAX_CALL_DEPTH) *)
 Definition max_call_depth_def:
   max_call_depth = 64n
 End
 
-(* agave `syscalls/src/lib.rs:345`, the compute budget's STACK_FRAME_SIZE *)
+(* agave `syscalls/src/lib.rs:342`, from sbpf's `get_stack_frame_size` *)
 Definition stack_frame_size_def:
   stack_frame_size = 4096n
 End
@@ -821,7 +820,7 @@ End
    `manual_stack_frame_bump`, where the program moves it; otherwise two
    frames where the version has stack frame gaps and `Config` enables them,
    one frame otherwise. agave enables them exactly when SIMD-0460 is off
-   (`syscalls/src/lib.rs:347`). *)
+   (`syscalls/src/lib.rs:343`). *)
 Definition stack_stride_def:
   stack_stride ver feat =
     if manual_stack_frame_bump ver then 0

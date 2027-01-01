@@ -1,8 +1,8 @@
 # sbpf-hol
 
 Executable HOL4 semantics for the Solana sBPF instruction set, based on
-the [solana-sbpf 0.24.0 interpreter](https://github.com/anza-xyz/sbpf/tree/v0.24.0)
-under Agave v4.4.1's configuration. The model executes sBPF V0, V1, V2 and
+the [solana-sbpf 0.27.0 interpreter](https://github.com/anza-xyz/sbpf/tree/v0.27.0)
+under Agave v4.5.2's configuration. The model executes sBPF V0, V1, V2 and
 V3, including the stack layouts with and without SIMD-0460. Execution of V4
 returns `Unsupported`.
 
