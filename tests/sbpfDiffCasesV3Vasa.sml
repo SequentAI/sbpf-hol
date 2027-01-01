@@ -1,4 +1,4 @@
-(* Recorded from solana-sbpf 0.24.0; do not edit. *)
+(* Recorded from solana-sbpf 0.27.0; do not edit. *)
 structure sbpfDiffCasesV3Vasa =
 struct
 

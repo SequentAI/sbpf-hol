@@ -6,7 +6,7 @@ that call syscalls in the syscall case files (below). They use upstream's
 assembly or bytes, input and instruction budget. The cases are named
 `up_<test>` or `up_<test>_<k>` for tests with multiple programs. Upstream
 usually assembles at V4. These cases assemble and run at each version with
-Agave's interpreter configuration and a 32 KiB heap, and record the
+Agave v4.5.2's configuration, the solana-sbpf v0.27.0 interpreter and a 32 KiB heap, and record the
 resulting interpreter outcome: in `sbpfDiffCases.sml` at V0,
 `sbpfDiffCasesV1.sml` at V1, `sbpfDiffCasesV2.sml` at V2 and
 `sbpfDiffCasesV3.sml` at V3. A program runs at every version that has its

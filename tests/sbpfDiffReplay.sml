@@ -75,7 +75,7 @@ fun report what cases failed =
                 String.concatWith ", " (List.take (failed, Int.min (50, length failed))));
 
 (* The cases under the features `base`, again with direct mapping on (agave
-   4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, so the
+   4.5.2 reads `account_data_direct_mapping` only under SIMD-0460, so the
    outcome must not change), and the SIMD-0460 cases with it on *)
 fun replay ver base what cases vasa_cases =
   (report what cases (failed_cases ver F base cases);

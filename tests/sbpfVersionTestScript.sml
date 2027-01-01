@@ -1,9 +1,9 @@
 (*
-  The model against solana-sbpf 0.24.0's own description of each version,
+  The model against solana-sbpf 0.27.0's own description of each version,
   recorded in `sbpfVersionTable`:
 
   - `flags_<ver>`, for every version: every per-version flag
-    (`program.rs:28-94`) has the recorded value;
+    (`program.rs:46-110`) has the recorded value;
 
   and for each version the model executes (`supported` with every feature
   off), whose rows alone record opcodes and probes:
@@ -163,7 +163,7 @@ Theorem opcodes_V3 = opcodes_th "V3"
 Theorem flags_V4 = checked_th "V4" #2
 
 (* With V0 execution disabled only V3 runs; re-enabling it brings back V0
-   to V2 (agave `syscalls/src/lib.rs:333-339`). V4 never runs. *)
+   to V2 (agave `syscalls/src/lib.rs:331-349`). V4 never runs. *)
 val v0_off = sbpfFeatures.v0_off;
 val v0_back = “^v0_off with reenable_sbpf_v0_execution := T”;
 

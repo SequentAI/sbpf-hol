@@ -1,7 +1,7 @@
 (*
   Differential tests of `run`, the syscall-aware runner: every case in
   `sbpfSyscallCases`, `sbpfSyscallCasesV1`, `sbpfSyscallCasesV2` and
-  `sbpfSyscallCasesV3` (recorded from solana-sbpf 0.24.0's interpreter at
+  `sbpfSyscallCasesV3` (recorded from solana-sbpf 0.27.0's interpreter at
   V0, V1, V2 and V3, with upstream's test syscalls registered) runs under
   `run (test_sys ver)` with cv_eval, and must agree with the interpreter on
   the result, the instruction count, the registers and pc before the last
@@ -282,7 +282,7 @@ in
        list np ipair stack, list np ipair heap, list np ipair input_out]
 end;
 
-(* agave 4.4.1 reads `account_data_direct_mapping` only under SIMD-0460, which is
+(* agave 4.5.2 reads `account_data_direct_mapping` only under SIMD-0460, which is
    off here, so every case runs under the features `base` and again with it
    on, and must give the same outcome *)
 fun replay ver base what syscalls cases =
